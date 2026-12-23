@@ -9,6 +9,7 @@
 const HELPER = "@NOTCH_HELPER@"; // filled in by the installer
 
 let place = null; // where this session runs; null means that no person is there, so it is not shown
+let appSession = ""; // the id that the desktop app has for this session, so that a click on the notch can open it there
 let title = ""; // as Claude last passed it on
 let queue = Promise.resolve(); // messages go out one after the other, so they arrive in the right order
 const prompts = new Set(); // permission prompts that are on the notch now
@@ -18,6 +19,7 @@ export function register(on) {
   on("session.start", async ($, e, next) => {
     const entry = await $.env.get("CLAUDE_CODE_ENTRYPOINT");
     place = entry === "claude-desktop" ? "desktop app" : e.isInteractive ? "terminal" : null;
+    appSession = (await $.env.get("CLAUDE_CODE_HOST_SESSION_ID")) || "";
     tell($, { hook_event_name: "SessionStart" });
     return next(e);
   });
@@ -93,12 +95,13 @@ function about(e) {
   return JSON.stringify([e.tool_name, e.tool_input]);
 }
 
-/** The helper's command line and what it reads: the same JSON that Claude gives a settings hook. */
+/** The helper's command line and what it reads: the same JSON that Claude gives a settings hook, and the app's id. */
 async function request($, message) {
   const root = await $.session.root();
+  const session = { session_id: await $.session.id(), cwd: root, session_title: await titleInApp($), notch: { app_session: appSession } };
   return {
     argv: [HELPER, "--client", "Claude", "--place", place, "--start", root],
-    input: JSON.stringify({ session_id: await $.session.id(), cwd: root, session_title: await titleInApp($), ...message }),
+    input: JSON.stringify({ ...session, ...message }),
   };
 }
 

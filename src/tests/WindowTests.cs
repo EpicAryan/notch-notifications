@@ -70,7 +70,8 @@ namespace SessionNotifier
         /// Wait until the guard is over, then click the only button of this kind that is showing.
         static void ClickIn(Hub hub, string action)
         {
-            Until(() => false, 700);
+            True(Until(() => hub.Notch.Picture.Hits.Any(h => h.Action == action), 4000), "no button to " + action);
+            Until(() => false, 800);
             var at = Middle(hub.Notch, hub.Notch.Picture.Hits.Single(h => h.Action == action)) - (Size)hub.Window.Corner;
             foreach (int message in new[] { WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP })
                 PostMessage(hub.Window.Handle, message, IntPtr.Zero, (IntPtr)(at.Y << 16 | at.X & 0xFFFF));
@@ -207,6 +208,34 @@ namespace SessionNotifier
                     Equal("", Said(Helper(pipe, Event("Interrupt", "s3")))); Equal("", Said(three));  // answered in Claude instead
                     True(Until(() => hub.Notch.Sessions.Waiting == 0), "nothing waits any more");
                 }
+            });
+
+            Test("wherever a click lands on Allow or Reject, the helper says just that, and so does the notch", () =>
+            {
+                foreach (string action in new[] { "reject", "allow" })
+                    foreach (bool left in new[] { true, false })
+                    {
+                        string which = action + (left ? ", top left" : ", bottom right"), pipe = "SessionNotifier.Test." + Guid.NewGuid().ToString("N");
+                        using (var hub = new Hub(pipe, Path.Combine(Path.GetTempPath(), pipe)))
+                        {
+                            hub.Window.Do(now => hub.Notch.SetMonitors(new[] { Mon(-9000, -9000, 1920, 1080, true) }, now));  // not on the real screens
+                            var helper = Helper(pipe, Bash("touch test-" + action + ".txt"), "--wait 60");
+                            True(Until(() => hub.Notch.Sessions.Waiting == 1), which + ": it did not arrive");
+                            foreach (int wait in new[] { 500, 400 })  // the first click is too early and must do nothing
+                            {
+                                Until(() => false, wait);
+                                Equal(false, helper.HasExited, which + ": answered too early");
+                                var area = hub.Notch.Picture.Hits.Single(h => h.Action == action).Area;
+                                var at = hub.Notch.Body.Location - (Size)hub.Window.Corner + new Size(left ? area.X + 2 : area.Right - 3, area.Y + (left ? 2 : area.Height - 3));
+                                foreach (int message in new[] { WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP })
+                                    PostMessage(hub.Window.Handle, message, IntPtr.Zero, (IntPtr)(at.Y << 16 | at.X & 0xFFFF));
+                            }
+                            True(Until(() => helper.HasExited, 3000), which + ": no answer");
+                            string said = Said(helper);
+                            Equal(action == "allow" ? "allow" : "deny", said.Contains("\"allow\"") ? "allow" : said.Contains("\"deny\"") ? "deny" : said, which);
+                            True(hub.Notch.Picture.Words.Contains(action == "allow" ? "Allowed" : "Rejected"), which + ": the notch says " + string.Join(", ", hub.Notch.Picture.Words));
+                        }
+                    }
             });
 
             Test("at the bottom edge it makes room while a taskbar that hides itself is showing", () =>

@@ -60,6 +60,7 @@ namespace SessionNotifier
                 return Move(Notch.Body.X + hit.Area.X + hit.Area.Width / 2, Notch.Body.Y + hit.Area.Y + hit.Area.Height / 2);
             }
             public Desk Click(string key) { return To(key).Press().Release(); }
+            public bool Says(string words) { return Notch.Picture.Words.Contains(words); }
             public bool Has(string key) { return Notch.Picture.Hits.Any(h => h.Key == key); }
             public string All { get { return string.Join(", ", Did); } }
         }
@@ -112,6 +113,46 @@ namespace SessionNotifier
                 d.Leave().Wait(1); Equal(Mode.Alert, d.Notch.Mode);
             });
 
+            Test("Reject is left and Allow right, and what a button says is what a click on it does, on every part of it and at every edge", () =>
+            {
+                Color light = Color.FromArgb(0xF3, 0xF4, 0xF5), dark = Color.FromArgb(0x24, 0x28, 0x2C);  // Allow and Reject as painted
+                foreach (string at in new[] { "0|0|Top|977|19", "0|0|Bottom|300|1070", "0|0|Left|19|540", "0|0|Right|1900|200", "1920|0|Float|700|400" })
+                {
+                    var d = new Desk("0,0,1920,1080;1920,0,1920,1080=" + at).Ask("0").Wait(1);
+                    var body = d.Notch.Body;
+                    var points = new Dictionary<string, List<Point>> { { "allow", new List<Point>() }, { "reject", new List<Point>() } };
+                    using (var picture = painter.Render(d.Notch.Picture, d.Notch.Edge))
+                        for (int y = 0; y < body.Height; y += 4)
+                        {
+                            // The longest stretch of one colour in a row is a button's edge to edge, except where its label is.
+                            Func<Color, int, int, Tuple<int, int>> stretch = (colour, from, to) =>
+                            {
+                                int best = 0, end = 0;
+                                for (int x = from, run = 0; x < to; x++)
+                                {
+                                    run = picture.GetPixel(x + painter.Margin, y + painter.Margin) == colour ? run + 1 : 0;
+                                    if (run > best) { best = run; end = x; }
+                                }
+                                return Tuple.Create(end - best + 1, end);
+                            };
+                            var allow = stretch(light, 0, body.Width);
+                            if (allow.Item2 - allow.Item1 < 40) continue;  // not in the row of the buttons
+                            var reject = stretch(dark, 0, allow.Item1);
+                            for (int x = allow.Item1; x <= allow.Item2; x += 5) points["allow"].Add(new Point(body.X + x, body.Y + y));
+                            for (int x = reject.Item1; x <= reject.Item2; x += 5) points["reject"].Add(new Point(body.X + x, body.Y + y));
+                        }
+                    foreach (var button in points)
+                    {
+                        True(button.Value.Count > 100, at + ": only " + button.Value.Count + " points of " + button.Key);
+                        foreach (var p in button.Value)
+                        {
+                            d.Leave().Move(p.X, p.Y).Press().Release(); Equal(button.Key + " 0", d.Did.LastOrDefault(), at + ", a click at " + (p - (Size)body.Location));
+                            d.Did.Clear(); d.Ask("0").Wait(3); Equal(body, d.Notch.Body, "the same place again");  // after the note about this click
+                        }
+                    }
+                }
+            });
+
             Test("a click within 600 ms after a button appears does nothing, a later one answers", () =>
             {
                 var d = new Desk().Ask("1").Wait(.59).Click("allow:1"); Equal("", d.All);
@@ -131,7 +172,8 @@ namespace SessionNotifier
             {
                 var d = new Desk().Ask("1", "a").Ask("2", "b").Wait(2);
                 d.Click("allow:1").Wait(.3); d.Press().Release(); d.Wait(.2); d.Press().Release();
-                Equal("allow 1", d.All); True(d.Has("allow:2"), "the next one is showing");
+                d.Wait(1.4); Equal(false, d.Has("allow:2"), "first it says what was clicked");
+                d.Wait(.2); True(d.Has("allow:2"), "then the next one is showing"); d.Press().Release(); d.Wait(.4); d.Press().Release(); Equal("allow 1", d.All);
                 d.Wait(.2).Press().Release(); Equal("allow 1, allow 2", d.All);
             });
 
@@ -173,6 +215,30 @@ namespace SessionNotifier
             {
                 var d = new Desk().Got(Msg("Stop", "a")).Wait(10).Over().Wait(1).Click("row:a");
                 Equal("open a", d.All); Equal(Mode.Rest, d.Notch.Mode); Equal(State.Idle, d.Notch.Sessions.ById("a").State);
+            });
+
+            Test("after a click the notch says for two seconds what was clicked, and then folds", () =>
+            {
+                foreach (string action in new[] { "allow", "reject" })
+                {
+                    string said = action == "allow" ? "Allowed" : "Rejected";
+                    var d = new Desk().Ask("1").Wait(1); var before = d.Notch.Body;
+                    d.Click(action + ":1"); Equal(Mode.Alert, d.Notch.Mode); True(d.Says(said), "it says " + said); Equal(before, d.Notch.Body, "it stays where it is");
+                    d.Wait(1.9); True(d.Says(said), "it still says " + said); d.Wait(.2); Equal(Mode.Rest, d.Notch.Mode);
+                }
+            });
+
+            Test("an answer given in the list is shown in its row, and no alert follows", () =>
+            {
+                var d = new Desk().Ask("1", "a").Got(Msg("UserPromptSubmit", "b")).Click("head:").Wait(1).Click("reject:1");
+                Equal(Mode.List, d.Notch.Mode); True(d.Says("Rejected"), "it is in its row");
+                d.Click("head:").Leave().Wait(.1); Equal(Mode.Rest, d.Notch.Mode);
+            });
+
+            Test("a command held by a mod also says what was clicked before it leaves", () =>
+            {
+                var m = AskMsg("1", "a", "ls"); m["brief"] = "yes";
+                var d = new Desk().Got(m).Wait(1).Click("reject:1"); True(d.Says("Rejected"), "it says so"); d.Wait(2.1); Equal(false, d.Notch.Visible);
             });
 
             Test("after an answer the list does not jump open under the pointer", () =>
@@ -256,7 +322,7 @@ namespace SessionNotifier
             Test("having read one long command does not turn on Allow for the next", () =>
             {
                 var d = new Desk().Ask("1", "a", LongCommand(40)).Ask("2", "b", LongCommand(40)).Wait(2).Over();
-                d.Wheel(-90000); d.Wait(1).Click("allow:1").Wait(1);
+                d.Wheel(-90000); d.Wait(1).Click("allow:1").Wait(2.1);
                 True(d.Has("reject:2"), "the next one is showing"); Equal(false, d.Has("allow:2"));
             });
 

@@ -163,7 +163,7 @@ namespace SessionNotifier
             var p = Head();
             var s = Subject(v);
             string verb = Words.Title(v.Ask, s), title = Cut(s.Name, strong, S(Wide - 56) - Width(verb, strong)) + verb;
-            Mark(p, v.Ask == null ? State.Finished : State.NeedsYou, S(16), S(12));
+            Mark(p, v.Ask == null ? State.Finished : v.Ask.Allowed != null ? s.State : State.NeedsYou, S(16), S(12));
             Write(p, title, strong, Ink, S(40), 0, S(38));
             float x = S(40) + Width(title, strong) + S(14);
             foreach (var other in v.Rows.Where(o => o != s).Take(MostMarks))
@@ -198,14 +198,14 @@ namespace SessionNotifier
             if (whole.TextMax > 0)
             {
                 p.Hits.Add(new Hit { Action = "text", Id = v.Ask.Id, Area = new Rectangle(S(16), y - S(AlertLines * 19 + 16), S(Inner), S(AlertLines * 19 + 16)) });
-                Write(p, seen ? "You have seen the whole command" : "Scroll to the end to turn on Allow", small, Faint, S(16), y + S(6), S(15));
+                if (v.Ask.Allowed == null) Write(p, seen ? "You have seen the whole command" : "Scroll to the end to turn on Allow", small, Faint, S(16), y + S(6), S(15));
                 y += S(21);
             }
             y = Effect(p, v.Ask, S(16), y, S(Inner)) + S(10);
             Answers(p, v, v.Ask, S(16), y, S(Inner), seen);
             y += S(36 + 6);
             Link(p, v, "open", s.Id, "Open session", S(16), y);
-            Link(p, v, "later", v.Ask.Id, "Later", S(Wide - 16) - Width("Later", small), y);
+            if (v.Ask.Allowed == null) Link(p, v, "later", v.Ask.Id, "Later", S(Wide - 16) - Width("Later", small), y);
             p.Size = new Size(S(Wide), y + S(28 + 14));
             return p;
         }
@@ -301,6 +301,7 @@ namespace SessionNotifier
                 Write(p, Cut(s.Name, strong, room), strong, Ink, S(42), y + S(10), S(16));
                 Write(p, Cut(Words.Where(s) + (hint == "" ? "" : " · " + hint), small, room), small, Faint, S(42), y + S(28), S(15));
                 y += S(52);
+                if (s.Answered != null) y = RowAsk(p, v, s.Answered, y, from, to);
                 foreach (var a in s.Asks.OrderBy(a => a.Since)) y = RowAsk(p, v, a, y, from, to);
             }
             p.Size = new Size(S(Wide), y + S(6));
@@ -327,7 +328,7 @@ namespace SessionNotifier
             y += CodeBox(p, lines, x, y, w, RowLines, 0);
             if (!whole)
             {
-                Write(p, "Click the name to read all " + lines.Count + " lines", small, Faint, x, y + S(4), S(15));
+                if (a.Allowed == null) Write(p, "Click the name to read all " + lines.Count + " lines", small, Faint, x, y + S(4), S(15));
                 y += S(19);
             }
             y = Effect(p, a, x, y, w) + S(8);
@@ -338,20 +339,32 @@ namespace SessionNotifier
 
         // ---- pieces ----
 
+        /// Reject is left and Allow right, as in Claude's own prompt. After a click, a bar in their place says which it was.
         void Answers(Picture p, View v, Ask a, int x, int y, int w, bool canAllow)
         {
             int half = (w - S(8)) / 2;
-            Button(p, v, "allow", a.Id, "Allow", true, canAllow, x, y, half);
-            Button(p, v, "reject", a.Id, "Reject", false, true, x + w - half, y, half);
+            var both = new Rectangle(x, y, w, S(36));
+            if (a.Allowed == true) Plate(p, both, "Allowed", Ink, Surface);
+            else if (a.Allowed == false) Plate(p, both, "Rejected", Box, Ink);
+            else
+            {
+                Button(p, v, "reject", a.Id, "Reject", false, true, x, y, half);
+                Button(p, v, "allow", a.Id, "Allow", true, canAllow, x + w - half, y, half);
+            }
         }
 
         void Button(Picture p, View v, string action, string id, string label, bool primary, bool on, int x, int y, int w)
         {
             var hit = new Hit { Action = action, Id = id, Area = new Rectangle(x, y, w, S(36)) };
             bool hover = on && v.Hover == hit.Key;
-            Fill(p, hit.Area, 8, primary && on ? (hover ? Color.White : Ink) : hover ? BoxHover : Box);
-            Write(p, label, strong, !on ? Grey : primary ? Surface : Ink, x + (w - Width(label, strong)) / 2, y, S(36));
+            Plate(p, hit.Area, label, primary && on ? (hover ? Color.White : Ink) : hover ? BoxHover : Box, !on ? Grey : primary ? Surface : Ink);
             if (on) p.Hits.Add(hit);
+        }
+
+        void Plate(Picture p, Rectangle area, string label, Color fill, Color ink)
+        {
+            Fill(p, area, 8, fill);
+            Write(p, label, strong, ink, area.X + (area.Width - Width(label, strong)) / 2, area.Y, area.Height);
         }
 
         void Link(Picture p, View v, string action, string id, string label, float x, int y)

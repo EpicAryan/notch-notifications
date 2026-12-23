@@ -16,7 +16,7 @@ const after = (ms: number, ...parts: string[]) => async function* (clock: any) {
 function world(on: any, { entry = 'claude-desktop', helper = never as (clock: any) => AsyncGenerator<string>, slow = 0, broken = false, record = '' } = {}) {
   const clock = mock.clock(on)
   const seen = { told: [] as any[], asked: [] as any[], left: [] as any[], stopped: 0, runs: [] as any[] }
-  mock.env(on, { CLAUDE_CODE_ENTRYPOINT: entry })
+  mock.env(on, { CLAUDE_CODE_ENTRYPOINT: entry, ...(entry === 'claude-desktop' ? { CLAUDE_CODE_HOST_SESSION_ID: 'local_ab-1' } : {}) })
   on('session.id', () => ({ value: 'session-1' }))
   on('session.root', () => ({ value: '/work/shop' }))
   on('session.info', () => ({ value: { transcriptPath: '/records/session-1.jsonl' } }))
@@ -73,6 +73,7 @@ test('a desktop session shows on the notch as soon as it starts', async ($, on) 
   expect(events(seen.told)).toBe('SessionStart')
   expect(seen.told[0].argv.slice(1)).toEqual(['--client', 'Claude', '--place', 'desktop app', '--start', '/work/shop'])
   expect(seen.told[0].session_id).toBe('session-1')
+  expect(seen.told[0].notch).toEqual({ app_session: 'local_ab-1' })  // for Open session
 })
 
 test('a session in a terminal says so', async ($, on) => {
@@ -80,6 +81,7 @@ test('a session in a terminal says so', async ($, on) => {
   await $.session.start(TERMINAL)
   await clock.settle()
   expect(seen.told[0].argv).toContain('terminal')
+  expect(seen.told[0].notch).toEqual({ app_session: '' })
 })
 
 test('a run without a person is never shown, and its prompts are left alone', async ($, on) => {

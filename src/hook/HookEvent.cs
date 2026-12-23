@@ -23,21 +23,26 @@ namespace SessionNotifier
             string name = Text(hook, "hook_event_name"), session = Text(hook, "session_id");
             if (name == "" || session == "") return null;
 
+            // Not from Claude: what a mod adds for the notch.
+            object value;
+            var notch = (hook.TryGetValue("notch", out value) ? value as Dictionary<string, object> : null) ?? new Dictionary<string, object>();
+
             var m = new Dictionary<string, string>
             {
                 { "event", name }, { "session", session }, { "client", client }, { "place", place },
-                { "start", start != "" ? start : Text(hook, "cwd") }, { "title", Short(Text(hook, "session_title")) }, { "time", now.Ticks.ToString() }
+                { "start", start != "" ? start : Text(hook, "cwd") }, { "title", Short(Text(hook, "session_title")) }, { "time", now.Ticks.ToString() },
+                { "app", Text(notch, "app_session") }  // the id that the Claude app has for this session
             };
             if (name == "UserPromptSubmit") m["prompt"] = Short(Text(hook, "prompt"));
             if (name == "Stop") m["summary"] = FirstLine(Text(hook, "last_assistant_message"));
             string error = Short(Text(hook, "error").Replace('_', ' '));
             if (name == "StopFailure") m["summary"] = "Stopped by an error" + (error == "" ? "" : ": " + error);
             if (name == "PostToolUse" || name == "PostToolUseFailure") m["match"] = Match(hook);
-            if (name == "PermissionRequest") AddRequest(m, hook);
+            if (name == "PermissionRequest") AddRequest(m, hook, notch);
             return m;
         }
 
-        static void AddRequest(Dictionary<string, string> m, Dictionary<string, object> hook)
+        static void AddRequest(Dictionary<string, string> m, Dictionary<string, object> hook, Dictionary<string, object> notch)
         {
             string tool = Text(hook, "tool_name"), kind = "permission", text = "";
             object value;
@@ -65,14 +70,13 @@ namespace SessionNotifier
             m["text"] = tooLong ? Short(text) + "\n(too long to show here)" : text;
             m["match"] = Match(hook);
 
-            // Not from Claude: a mod that holds a command adds this to say what the command
-            // would change, and that nothing else will be heard from the session ("brief").
-            var notch = hook.TryGetValue("notch", out value) ? value as Dictionary<string, object> : null;
-            string effect = notch == null ? "" : Text(notch, "effect").Trim();
+            // A mod that holds a command says what the command would change, and that nothing else
+            // will be heard from the session ("brief").
+            string effect = Text(notch, "effect").Trim();
             bool unboxed = input != null && input.TryGetValue("dangerouslyDisableSandbox", out value) && value is bool && (bool)value;
             if (effect == "" && unboxed) effect = "Would run outside the sandbox";
             m["effect"] = effect.Length <= 300 ? effect : effect.Substring(0, char.IsHighSurrogate(effect[298]) ? 298 : 299) + "…";
-            m["brief"] = notch != null && notch.TryGetValue("brief", out value) && value is bool && (bool)value ? "yes" : "";
+            m["brief"] = notch.TryGetValue("brief", out value) && value is bool && (bool)value ? "yes" : "";
         }
 
         /// The full command, or the file or address a tool affects, or else the tool's name and everything it was given.

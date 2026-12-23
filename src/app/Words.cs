@@ -43,7 +43,7 @@ namespace SessionNotifier
         /// What an alert's title says after the session's name.
         public static string Title(Ask a, Session s)
         {
-            return a == null ? (s.Failed ? " stopped" : " finished") : a.Kind == AskKind.Question ? " has a question"
+            return a == null ? (s.Failed ? " stopped" : " finished") : a.Allowed != null ? "" : a.Kind == AskKind.Question ? " has a question"
                  : a.Kind == AskKind.Plan ? " has a plan to approve" : " needs you";
         }
 

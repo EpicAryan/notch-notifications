@@ -65,9 +65,27 @@ namespace SessionNotifier
 
             Test("a short command can be allowed or rejected in the alert and in the list", () =>
             {
-                Equal("allow:1 reject:1", Actions(painter.Lay(Look(DesignSessions(), Mode.Alert))));
-                Equal("allow:1 reject:1", Actions(painter.Lay(Look(DesignSessions(), Mode.List))));
+                Equal("reject:1 allow:1", Actions(painter.Lay(Look(DesignSessions(), Mode.Alert))));
+                Equal("reject:1 allow:1", Actions(painter.Lay(Look(DesignSessions(), Mode.List))));
                 Equal("", Actions(painter.Lay(Look(DesignSessions(), Mode.Rest))));
+            });
+
+            Test("after a click the same picture says Allowed or Rejected in place of the buttons", () =>
+            {
+                foreach (Mode mode in new[] { Mode.Alert, Mode.List })
+                    foreach (string command in new[] { "npm test", LongCommand(40) })
+                        foreach (bool allow in new[] { true, false })
+                        {
+                            string what = mode + (allow ? ", allowed, " : ", rejected, ") + command.Length + " characters";
+                            var s = DesignSessions(false); s.Event(AskFrom("payments-api", "1", command), At(11 * 60));
+                            var before = painter.Lay(Look(s, mode));
+                            s.Answered("1", allow, At(12 * 60));
+                            var v = Look(s, mode); if (mode == Mode.Alert) v.Ask = s.JustAnswered;
+                            var after = painter.Lay(v);
+                            Equal(before.Size, after.Size, what + ": the size"); Equal("", Actions(after), what);
+                            foreach (string word in new[] { "Allowed", "Rejected" }) Equal(word == (allow ? "Allowed" : "Rejected"), after.Words.Contains(word), what + ": " + word);
+                            foreach (string old in new[] { "Allow", "Reject", "Later", "needs you", "Scroll", "Click the name" }) True(!after.Words.Any(w => w == old || old.Contains(" ") && w.Contains(old) || old == "Scroll" && w.StartsWith(old)), what + ": still says " + old);
+                        }
             });
 
             Test("a long command cannot be allowed until its end has been on screen", () =>
@@ -78,8 +96,8 @@ namespace SessionNotifier
                 var p = painter.Lay(v);
                 Equal("reject:1", Actions(p)); True(p.TextMax > 1000, "scrolls by " + p.TextMax);
                 v.TextScroll = p.TextMax - 1; Equal("reject:1", Actions(painter.Lay(v)));
-                v.TextScroll = p.TextMax; Equal("allow:1 reject:1", Actions(painter.Lay(v)));
-                v.TextScroll = 0; v.Ask.EndSeen = true; Equal("allow:1 reject:1", Actions(painter.Lay(v)));
+                v.TextScroll = p.TextMax; Equal("reject:1 allow:1", Actions(painter.Lay(v)));
+                v.TextScroll = 0; v.Ask.EndSeen = true; Equal("reject:1 allow:1", Actions(painter.Lay(v)));
             });
 
             Test("a command with hidden characters never looks like the same command without them", () =>
@@ -145,7 +163,7 @@ namespace SessionNotifier
                 var s = new Sessions();
                 s.Event(AskFrom("a", "1", LongCommand(5)), At(0));
                 s.Event(AskFrom("b", "2", LongCommand(4)), At(1));
-                Equal("reject:1 allow:2 reject:2", Actions(painter.Lay(Look(s, Mode.List))));
+                Equal("reject:1 reject:2 allow:2", Actions(painter.Lay(Look(s, Mode.List))));
             });
 
             Test("questions, plans and requests out of time never show Allow or Reject", () =>

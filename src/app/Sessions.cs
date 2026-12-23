@@ -18,6 +18,7 @@ namespace SessionNotifier
         public bool SetAside;  // the user chose Later: no alert, but still waiting
         public bool Chosen;    // the user clicked its row: its alert comes before all others
         public bool EndSeen;   // the end of its text has been on screen, so Allow may be on
+        public bool? Allowed;  // what the user clicked here, null until then
 
         /// Only a permission request whose helper is still listening can be answered here.
         public bool CanAnswer { get { return Kind == AskKind.Permission; } }
@@ -26,11 +27,14 @@ namespace SessionNotifier
     sealed class Session
     {
         public string Id, Title, Folder, Prompt, Client, Place, Summary;
+        public string AppId;             // the id that the Claude app has for it
         public DateTime Since, LastEvent, LastChange;
         public State Base = State.Idle;  // what it is doing, apart from any request
         public bool Failed;              // finished because of an error
         public bool Brief;               // known only from held commands: nothing will say what it does afterwards
         public readonly List<Ask> Asks = new List<Ask>();
+        public Ask Answered;             // the user just clicked Allow or Reject for this one, and the notch still says so
+        public DateTime AnsweredAt;
 
         public State State { get { return Asks.Count > 0 ? State.NeedsYou : Base; } }
         public DateTime StateSince { get { return Asks.Count > 0 ? Asks.Min(a => a.Since) : Since; } }
@@ -44,7 +48,7 @@ namespace SessionNotifier
     /// Every known session and what it waits for. Has no window and no clock: the caller passes the time.
     sealed class Sessions
     {
-        static readonly TimeSpan FinishedAlertLasts = TimeSpan.FromSeconds(6);
+        static readonly TimeSpan FinishedAlertLasts = TimeSpan.FromSeconds(6), AnswerShows = TimeSpan.FromSeconds(2);
         static readonly TimeSpan ForgottenAfter = TimeSpan.FromHours(12);
 
         readonly List<Session> all = new List<Session>();  // in the order they appeared
@@ -62,6 +66,12 @@ namespace SessionNotifier
 
         /// The session whose finished alert is showing. Null if none.
         public Session JustFinished { get { return finished; } }
+
+        /// The request the user answered last, for as long as the notch says what was clicked. Null if none.
+        public Ask JustAnswered
+        {
+            get { return all.Where(s => s.Answered != null).OrderByDescending(s => s.AnsweredAt).Select(s => s.Answered).FirstOrDefault(); }
+        }
 
         public int Count { get { return all.Count; } }
         public int Waiting { get { return all.Count(s => s.State == State.NeedsYou); } }
@@ -107,6 +117,7 @@ namespace SessionNotifier
             if (Get(e, "title") != "") s.Title = Get(e, "title");
             if (Get(e, "client") != "") s.Client = Get(e, "client");
             if (Get(e, "place") != "") s.Place = Get(e, "place");
+            if (Get(e, "app") != "") s.AppId = Get(e, "app");
             if (Get(e, "prompt") != "") s.Prompt = Get(e, "prompt");
 
             DateTime sent = SentAt(e, now);
@@ -139,14 +150,16 @@ namespace SessionNotifier
         }
 
         /// The user clicked Allow or Reject. Returns the request, or null if it can no longer be answered.
-        public Ask Answered(string askId, DateTime now)
+        public Ask Answered(string askId, bool allow, DateTime now)
         {
             var a = Find(askId);
             if (a == null || !a.CanAnswer) return null;
             var s = ById(a.SessionId);
-            Drop(s, a);
+            s.Asks.Remove(a);
+            a.Allowed = allow;
+            s.Answered = a;
+            s.AnsweredAt = s.Since = now;
             s.Base = State.Working;
-            s.Since = now;
             return a;
         }
 
@@ -205,9 +218,14 @@ namespace SessionNotifier
             foreach (var a in s.Asks.ToList()) Later(a.Id);
         }
 
-        /// Let time pass: fold a finished alert, forget silent sessions.
+        /// Let time pass: fold a finished alert, stop saying what was clicked, forget silent sessions.
         public void Tick(DateTime now, bool pointerOver)
         {
+            foreach (var s in all.Where(s => s.Answered != null && now - s.AnsweredAt >= AnswerShows).ToList())
+            {
+                s.Answered = null;
+                LeaveIfDone(s);
+            }
             if (finished != null && !pointerOver && now - finishedAt >= FinishedAlertLasts) finished = null;
             foreach (var s in all.Where(s => now - s.LastEvent >= ForgottenAfter).ToList()) Remove(s);
         }
@@ -216,6 +234,7 @@ namespace SessionNotifier
         public DateTime Due(bool pointerOver)
         {
             var due = all.Select(s => s.LastEvent + ForgottenAfter).ToList();
+            due.AddRange(all.Where(s => s.Answered != null).Select(s => s.AnsweredAt + AnswerShows));
             if (finished != null && !pointerOver) due.Add(finishedAt + FinishedAlertLasts);
             return due.Count > 0 ? due.Min() : DateTime.MaxValue;
         }
@@ -263,7 +282,13 @@ namespace SessionNotifier
         void Drop(Session s, Ask a)
         {
             s.Asks.Remove(a);
-            if (s.Brief && s.Asks.Count == 0) Remove(s);
+            LeaveIfDone(s);
+        }
+
+        /// A session known only from held commands goes once none of them waits and the last answer was shown.
+        void LeaveIfDone(Session s)
+        {
+            if (s.Brief && s.Asks.Count == 0 && s.Answered == null) Remove(s);
         }
 
         void Settle(Session s, Func<Ask, bool> which)

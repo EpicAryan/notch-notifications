@@ -93,9 +93,9 @@ namespace SessionNotifier
                 s.Event(AskMsg("2", "b", "two"), At(1));
                 s.Event(AskMsg("3", "a", "three"), At(2));
                 Equal("1", s.NextAsk.Id);
-                s.Answered("1", At(3));
+                s.Answered("1", true, At(3));
                 Equal("2", s.NextAsk.Id);
-                s.Answered("2", At(4));
+                s.Answered("2", false, At(4));
                 Equal("3", s.NextAsk.Id);
             });
 
@@ -166,7 +166,7 @@ namespace SessionNotifier
                 s.Event(AskMsg("2", "b", "Refactor", "plan"), At(1));
                 s.Event(AskMsg("3", "c", "ls"), At(2));
                 Equal("False False True", string.Join(" ", s.Ordered().Select(x => x.Asks[0].CanAnswer)));
-                Equal(null, s.Answered("1", At(3)));
+                Equal(null, s.Answered("1", true, At(3)));
                 Equal("1 2 3", Asks(s));
             });
 
@@ -184,7 +184,7 @@ namespace SessionNotifier
                 s.HelperGone("1", true);
                 Equal(State.NeedsYou, s.Ordered().Single().State);
                 Equal(false, s.NextAsk.CanAnswer);
-                Equal(null, s.Answered("1", At(1)));
+                Equal(null, s.Answered("1", true, At(1)));
             });
 
             Test("a helper that was stopped takes its request with it", () =>
@@ -202,9 +202,9 @@ namespace SessionNotifier
                 var s = new Sessions();
                 s.Event(AskMsg("1", "a", "one"), At(0));
                 s.Event(AskMsg("2", "b", "two"), At(1));
-                Equal("2", s.Answered("2", At(2)).Id);
+                Equal("2", s.Answered("2", true, At(2)).Id);
                 Equal("1", Asks(s));
-                Equal(null, s.Answered("2", At(3)));
+                Equal(null, s.Answered("2", true, At(3)));
                 Equal(State.Working, s.Ordered().Single(x => x.Id == "b").State);
             });
 
@@ -262,6 +262,31 @@ namespace SessionNotifier
                 Equal("1", string.Join(" ", ended));
             });
 
+            Test("for two seconds after a click it is known what was clicked", () =>
+            {
+                foreach (bool allow in new[] { true, false })
+                {
+                    var s = new Sessions();
+                    s.Event(AskMsg("1", "a", "one"), At(0)); Equal(null, s.JustAnswered);
+                    s.Answered("1", allow, At(1));
+                    Equal("1", s.JustAnswered.Id); Equal(allow, s.JustAnswered.Allowed); Equal(At(3), s.Due(true));
+                    s.Tick(At(2.9), true); Equal("1", s.JustAnswered.Id);
+                    s.Tick(At(3), true); Equal(null, s.JustAnswered, "a resting pointer does not keep it"); Equal(1, s.Count);
+                }
+            });
+
+            Test("a session known only from a held command stays until its answer was shown", () =>
+            {
+                foreach (bool ends in new[] { false, true })
+                {
+                    var s = new Sessions();
+                    var m = AskMsg("1", "a", "ls"); m["brief"] = "yes"; s.Event(m, At(0));
+                    s.Answered("1", false, At(1)); Equal(1, s.Count); Equal(false, s.JustAnswered.Allowed);
+                    if (ends) s.Event(Msg("SessionEnd", "a"), At(1.5)); else s.Tick(At(3), true);
+                    Equal(0, s.Count); Equal(null, s.JustAnswered);
+                }
+            });
+
             Test("a session known only from held commands leaves once none of them waits", () =>
             {
                 Func<string, Dictionary<string, string>> held = id => { var m = AskMsg(id, "a", "rm -r old"); m["brief"] = "yes"; return m; };
@@ -269,7 +294,7 @@ namespace SessionNotifier
                 {
                     var s = new Sessions();
                     s.Event(held("1"), At(0)); s.Event(held("2"), At(1));
-                    Action<string> settle = id => { if (end == "answered") s.Answered(id, At(2)); else s.HelperGone(id, end == "out of time"); };
+                    Action<string> settle = id => { if (end == "answered") { s.Answered(id, false, At(2)); s.Tick(At(4), false); } else s.HelperGone(id, end == "out of time"); };
                     settle("1"); Equal(1, s.Count, end + ", one still waits");
                     settle("2"); Equal(0, s.Count, end);
                 }
@@ -284,7 +309,7 @@ namespace SessionNotifier
                     if (before) s.Event(Msg("UserPromptSubmit", "a"), At(0));
                     s.Event(m, At(1));
                     if (!before) s.Event(Msg("Notification", "a"), At(2));
-                    s.Answered("1", At(3)); Equal(1, s.Count); Equal(State.Working, s.ById("a").State);
+                    s.Answered("1", true, At(3)); s.Tick(At(5), false); Equal(1, s.Count); Equal(State.Working, s.ById("a").State);
                 }
             });
 
@@ -321,6 +346,19 @@ namespace SessionNotifier
                 s.Event(AskMsg("2", "b", "ls"), At(3));
                 Equal("a b c", Names(s.Ordered(frozen)));
                 Equal("c b a", Names(s.Ordered()));
+            });
+
+            Test("a session is opened by the id that the Claude app has for it, and only if it looks like one", () =>
+            {
+                var s = new Sessions();
+                Func<string> link = () => SessionWindow.Link(s.ById("a"));
+                s.Event(Msg("SessionStart", "a"), At(0)); Equal(null, link(), "no id yet");
+                s.Event(Msg("UserPromptSubmit", "a", "app", "local_ab-1"), At(1)); Equal("claude://claude.ai/epitaxy/local_ab-1", link());
+                s.Event(Msg("Stop", "a"), At(2)); Equal("claude://claude.ai/epitaxy/local_ab-1", link(), "still known");
+                foreach (string odd in new[] { "local_", "local_a/../b", "local_a b", "local_a&b", "LOCAL_ab", "local_ab\n", "https://example.com", "local_" + new string('a', 65) })
+                {
+                    s.Event(Msg("Stop", "a", "app", odd), At(3)); Equal(null, link(), odd);
+                }
             });
 
             Test("a message without a session or with an unknown event changes nothing", () =>

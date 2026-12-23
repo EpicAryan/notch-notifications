@@ -29,6 +29,14 @@ namespace SessionNotifier
             s.Later("1");
             Save(folder, "05-alert-finished", s, Mode.Alert, Edge.Top);
 
+            foreach (bool allow in new[] { true, false })
+            {
+                s = DesignSessions();
+                s.Answered("1", allow, At(12 * 60));
+                Save(folder, allow ? "50-allowed" : "51-rejected", s, Mode.Alert, Edge.Top, v => v.Ask = s.JustAnswered);
+                Save(folder, allow ? "52-allowed-in-list" : "53-rejected-in-list", s, Mode.List, Edge.Top);
+            }
+
             s = new Sessions();
             s.Event(Msg("Stop", "admin-dashboard"), At(0));
             foreach (string name in new[] { "a", "b", "c" }) s.Event(Msg("UserPromptSubmit", name), At(1));

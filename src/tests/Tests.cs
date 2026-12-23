@@ -8,12 +8,14 @@ namespace SessionNotifier
     static partial class Tests
     {
         static int passed, failed;
+        static string only = "";  // tests.exe --window "some words" runs only the tests with these words in their name
 
         [STAThread]
         static int Main(string[] args)
         {
             Console.OutputEncoding = new System.Text.UTF8Encoding(false);  // or a failure may be unreadable
             if (args.Length == 2 && args[0] == "--pictures") { Pictures(args[1]); return 0; }
+            if (args.Length == 2) only = args[1];
             if (args.Contains("--window")) WindowTests();
             else if (args.Contains("--helper")) EndToEndTests();
             else
@@ -31,6 +33,7 @@ namespace SessionNotifier
 
         static void Test(string name, Action body)
         {
+            if (!name.Contains(only)) return;
             try { body(); passed++; }
             catch (Exception e)
             {

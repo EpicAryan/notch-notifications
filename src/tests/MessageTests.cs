@@ -113,6 +113,13 @@ namespace SessionNotifier
                     Equal("|", held(odd)["effect"] + "|" + held(odd)["brief"], odd);
             });
 
+            Test("the id that the Claude app has for a session is passed on, so that the session can be opened", () =>
+            {
+                Func<string, string> app = notch => FromHook("{\"session_id\":\"a\",\"hook_event_name\":\"SessionStart\",\"notch\":" + notch + "}")["app"];
+                Equal("local_ab-1", app("{\"app_session\":\"local_ab-1\"}"));
+                foreach (string odd in new[] { "{}", "null", "7", "{\"app_session\":7}" }) Equal("", app(odd), odd);
+            });
+
             Test("a command that would leave the sandbox says so", () =>
             {
                 Func<string, string> effect = input => FromHook(AskJson("Bash", input))["effect"];

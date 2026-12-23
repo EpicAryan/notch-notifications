@@ -45,6 +45,7 @@ namespace SessionNotifier
         Hit pressed;
         DateTime pressedTime;
         string hover = "", reading = "";  // the area under the pointer, and the request whose text is scrolled
+        string answered = "";             // the request that was answered in its alert: the alert says so for a moment
         double textScroll, listScroll;
         List<string> order = new List<string>();
 
@@ -164,7 +165,9 @@ namespace SessionNotifier
                 case "reject":
                     // It must already have been here for a while when the press began, or the user meant something else.
                     if (pressedTime - placed[hit.Key].Item2 < Guard) break;
-                    if (Sessions.Answered(hit.Id, now) != null) Answered(hit.Id, hit.Action == "allow");
+                    if (Sessions.Answered(hit.Id, hit.Action == "allow", now) == null) break;
+                    if (Mode == Mode.Alert) answered = hit.Id;  // in the list, its row says so
+                    Answered(hit.Id, hit.Action == "allow");
                     break;
                 case "later":
                     Sessions.Later(hit.Id);
@@ -236,7 +239,8 @@ namespace SessionNotifier
         void Lay(DateTime now)
         {
             bool wasList = Mode == Mode.List;
-            var ask = Sessions.NextAsk;
+            Ask ask = Sessions.NextAsk, last = Sessions.JustAnswered;
+            if (last != null && last.Id == answered) ask = last;  // first say what was clicked, then go on
             Visible = Sessions.Count > 0 && !Hidden;
             Mode = dragged != null ? Mode.Rest : open ? Mode.List : ask != null || Sessions.JustFinished != null ? Mode.Alert : Mode.Rest;
 
