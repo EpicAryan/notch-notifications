@@ -28,6 +28,7 @@ namespace SessionNotifier
     {
         public string Id, Title, Folder, Prompt, Client, Place, Summary;
         public string AppId;             // the id that the Claude app has for it
+        public string Pane, Distro;      // in a terminal: its pane in herdr, and its WSL distribution
         public DateTime Since, LastEvent, LastChange;
         public State Base = State.Idle;  // what it is doing, apart from any request
         public bool Failed;              // finished because of an error
@@ -125,7 +126,10 @@ namespace SessionNotifier
             if (Get(e, "title") != "") s.Title = Get(e, "title");
             if (Get(e, "client") != "") s.Client = Get(e, "client");
             if (Get(e, "place") != "") s.Place = Get(e, "place");
+            if (name == "SessionStart") s.AppId = s.Pane = s.Distro = null;  // it may go on somewhere else
             if (Get(e, "app") != "") s.AppId = Get(e, "app");
+            if (Get(e, "pane") != "") s.Pane = Get(e, "pane");
+            if (Get(e, "distro") != "") s.Distro = Get(e, "distro");
             if (Get(e, "prompt") != "") s.Prompt = Get(e, "prompt");
 
             DateTime sent = SentAt(e, now);

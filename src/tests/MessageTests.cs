@@ -121,6 +121,12 @@ namespace SessionNotifier
                 foreach (string odd in new[] { "{}", "null", "7", "{\"app_session\":7}" }) Equal("", app(odd), odd);
             });
 
+            Test("the pane and the distribution of a terminal session are passed on, so that it can be found", () =>
+            {
+                var m = FromHook("{\"session_id\":\"a\",\"hook_event_name\":\"Stop\",\"notch\":{\"pane\":\"w2:pC\",\"distro\":\"Ubuntu-22.04\"}}"); Equal("w2:pC in Ubuntu-22.04", m["pane"] + " in " + m["distro"]);
+                m = FromHook("{\"session_id\":\"a\",\"hook_event_name\":\"Stop\"}"); Equal(" in ", m["pane"] + " in " + m["distro"]);
+            });
+
             Test("a command that would leave the sandbox says so", () =>
             {
                 Func<string, string> effect = input => FromHook(AskJson("Bash", input))["effect"];

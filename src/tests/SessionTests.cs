@@ -401,6 +401,21 @@ namespace SessionNotifier
                 }
             });
 
+            Test("a terminal session in herdr is found by its pane, and only if pane and distribution look right", () =>
+            {
+                var s = new Sessions();
+                Func<string, string, string> focus = (pane, distro) =>
+                {
+                    s.Event(Msg("SessionStart", "a", "place", "terminal", "pane", pane, "distro", distro), At(0));
+                    s.Event(Msg("UserPromptSubmit", "a", "pane", "", "distro", ""), At(1));  // a message that does not say it changes nothing
+                    return SessionWindow.FocusPane(s.ById("a"));
+                };
+                Equal("-d Ubuntu-22.04 -e sh -lc \"herdr agent focus w2:pC\"", focus("w2:pC", "Ubuntu-22.04"));
+                Equal(null, focus("", "Ubuntu-22.04"), "started again outside herdr");
+                foreach (string odd in new[] { "w2", "pC", "w2:pC;ls", "w2:pC ls", "w2:pC\n", "w2:pC\"", "$(ls):p1", "-h:p1", "w2:p\u00e9", "w2:p" + new string('1', 40) }) Equal(null, focus(odd, "Ubuntu-22.04"), odd);
+                foreach (string odd in new[] { "", "-e", "--exec", "Ubuntu 22", "a\"b", "a\n", "a/b", new string('a', 70) }) Equal(null, focus("w2:pC", odd), odd);
+            });
+
             Test("a message without a session or with an unknown event changes nothing", () =>
             {
                 var s = new Sessions();

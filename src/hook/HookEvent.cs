@@ -31,7 +31,7 @@ namespace SessionNotifier
             {
                 { "event", name }, { "session", session }, { "client", client }, { "place", place },
                 { "start", start != "" ? start : Text(hook, "cwd") }, { "title", Short(Text(hook, "session_title")) }, { "time", now.Ticks.ToString() },
-                { "app", Text(notch, "app_session") }  // the id that the Claude app has for this session
+                { "app", Text(notch, "app_session") }, { "pane", Text(notch, "pane") }, { "distro", Text(notch, "distro") }  // where to find the session
             };
             if (name == "UserPromptSubmit") m["prompt"] = Short(Text(hook, "prompt"));
             if (name == "SessionEnd") m["reason"] = Text(hook, "reason");

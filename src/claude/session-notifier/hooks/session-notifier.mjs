@@ -9,7 +9,7 @@
 const HELPER = "@NOTCH_HELPER@"; // filled in by the installer
 
 let place = null; // where this session runs; null means that no person is there, so it is not shown
-let appSession = ""; // the id that the desktop app has for this session, so that a click on the notch can open it there
+let where = {}; // how a click on the notch finds this session: its id in the desktop app, or its pane in herdr and its WSL distribution
 let title = ""; // as Claude last passed it on
 let queue = Promise.resolve(); // messages go out one after the other, so they arrive in the right order
 const prompts = new Set(); // permission prompts that are on the notch now
@@ -19,9 +19,25 @@ export function register(on) {
   on("session.start", async ($, e, next) => {
     const entry = await $.env.get("CLAUDE_CODE_ENTRYPOINT");
     place = entry === "claude-desktop" ? "desktop app" : e.isInteractive ? "terminal" : null;
-    appSession = (await $.env.get("CLAUDE_CODE_HOST_SESSION_ID")) || "";
+    where = {
+      app_session: (await $.env.get("CLAUDE_CODE_HOST_SESSION_ID")) || "",
+      pane: (await $.env.get("HERDR_PANE_ID")) || "",
+      distro: (await $.env.get("WSL_DISTRO_NAME")) || "",
+    };
     tell($, { hook_event_name: "SessionStart" });
     return next(e);
+  });
+
+  // After /clear, /resume or /branch the process goes on with another conversation, and no session starts.
+  on("session.load", async ($, e, next) => {
+    const before = await $.session.id();
+    const result = await next(e);
+    if ((await $.session.id()) !== before) {
+      title = "";
+      tell($, { hook_event_name: "SessionEnd", session_id: before, reason: "resume" });
+      tell($, { hook_event_name: "SessionStart" });
+    }
+    return result;
   });
 
   on("classic.UserPromptSubmit", ($, e, next) => {
@@ -95,10 +111,10 @@ function about(e) {
   return JSON.stringify([e.tool_name, e.tool_input]);
 }
 
-/** The helper's command line and what it reads: the same JSON that Claude gives a settings hook, and the app's id. */
+/** The helper's command line and what it reads: the same JSON that Claude gives a settings hook, and where the session is. */
 async function request($, message) {
   const root = await $.session.root();
-  const session = { session_id: await $.session.id(), cwd: root, session_title: await titleInApp($), notch: { app_session: appSession } };
+  const session = { session_id: await $.session.id(), cwd: root, session_title: await titleOf($), notch: where };
   return {
     argv: [HELPER, "--client", "Claude", "--place", place, "--start", root],
     input: JSON.stringify({ ...session, ...message }),
@@ -106,15 +122,17 @@ async function request($, message) {
 }
 
 /**
- * The title that the desktop app shows. Claude passes it on only from the second prompt, so look for it in the session's
- * own record. Only the title's line is read. That line is not documented, so without it the last title passed on is used.
+ * The title that Claude shows. It passes it on only from the second prompt, so look for it in the session's own record:
+ * the one that Claude made up in a terminal, or better the one that the app or the user gave. Only these lines are read.
+ * They are not documented, so without them the last title passed on is used.
  */
-async function titleInApp($) {
+async function titleOf($) {
   try {
     const { transcriptPath } = await $.session.info();
-    const find = 'grep -a "^{\\"type\\":\\"custom-title\\"" "$1" | tail -n 1';
+    const find = 'for kind in ai custom; do grep -a "^{\\"type\\":\\"$kind-title\\"" "$1" | tail -n 1; done';
     const { stdout } = await $.process.run(["bash", "-c", find, "title", transcriptPath], { cwd: "/", timeoutMs: 3000 });
-    return JSON.parse(stdout).customTitle || title;
+    const found = JSON.parse(stdout.trim().split("\n").pop());
+    return found.customTitle || found.aiTitle || title;
   } catch {
     return title;
   }

@@ -13,11 +13,13 @@ const never = async function* (clock: any) { await clock.sleep(1e12); yield '' }
 const after = (ms: number, ...parts: string[]) => async function* (clock: any) { await clock.sleep(ms); yield* parts }
 
 /** Everything beneath the mod. `helper` plays the notch for a prompt: what it yields is what the real helper would print. */
-function world(on: any, { entry = 'claude-desktop', helper = never as (clock: any) => AsyncGenerator<string>, slow = 0, broken = false, record = '' } = {}) {
+function world(on: any, { entry = 'claude-desktop', helper = never as (clock: any) => AsyncGenerator<string>, slow = 0, broken = false, record = '', records = [] as string[], env = {} as Record<string, string>, goesOnAs = 'session-2' } = {}) {
   const clock = mock.clock(on)
   const seen = { told: [] as any[], asked: [] as any[], left: [] as any[], stopped: 0, runs: [] as any[] }
-  mock.env(on, { CLAUDE_CODE_ENTRYPOINT: entry, ...(entry === 'claude-desktop' ? { CLAUDE_CODE_HOST_SESSION_ID: 'local_ab-1' } : {}) })
-  on('session.id', () => ({ value: 'session-1' }))
+  mock.env(on, { CLAUDE_CODE_ENTRYPOINT: entry, ...(entry === 'claude-desktop' ? { CLAUDE_CODE_HOST_SESSION_ID: 'local_ab-1' } : {}), ...env })
+  let id = 'session-1'
+  on('session.id', () => ({ value: id }))
+  on('session.load', () => { id = goesOnAs; return { skip: 'the test kit lets only Claude answer with an id' } })
   on('session.root', () => ({ value: '/work/shop' }))
   on('session.info', () => ({ value: { transcriptPath: '/records/session-1.jsonl' } }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
@@ -29,7 +31,7 @@ function world(on: any, { entry = 'claude-desktop', helper = never as (clock: an
   on('process.run', async (_: any, e: any) => {
     if (e.argv[0] === 'bash') {  // looks for the title in the session's record
       expect(e.argv[4]).toBe('/records/session-1.jsonl')
-      return { value: { exitCode: 0, stdout: record, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      return { value: { exitCode: 0, stdout: records.shift() ?? record, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     seen.runs.push(e)
     if (broken) throw new Error('cannot start')
@@ -73,15 +75,15 @@ test('a desktop session shows on the notch as soon as it starts', async ($, on) 
   expect(events(seen.told)).toBe('SessionStart')
   expect(seen.told[0].argv.slice(1)).toEqual(['--client', 'Claude', '--place', 'desktop app', '--start', '/work/shop'])
   expect(seen.told[0].session_id).toBe('session-1')
-  expect(seen.told[0].notch).toEqual({ app_session: 'local_ab-1' })  // for Open session
+  expect(seen.told[0].notch).toEqual({ app_session: 'local_ab-1', pane: '', distro: '' })  // for Open session
 })
 
-test('a session in a terminal says so', async ($, on) => {
-  const { clock, seen } = world(on, { entry: 'cli' })
+test('a session in a terminal says so, and where to find it', async ($, on) => {
+  const { clock, seen } = world(on, { entry: 'cli', env: { HERDR_PANE_ID: 'w2:pC', WSL_DISTRO_NAME: 'Ubuntu-22.04' } })
   await $.session.start(TERMINAL)
   await clock.settle()
   expect(seen.told[0].argv).toContain('terminal')
-  expect(seen.told[0].notch).toEqual({ app_session: '' })
+  expect(seen.told[0].notch).toEqual({ app_session: '', pane: 'w2:pC', distro: 'Ubuntu-22.04' })
 })
 
 test('a run without a person is never shown, and its prompts are left alone', async ($, on) => {
@@ -148,6 +150,35 @@ test('the title that the app shows is used as soon as it is in the record of the
   await $.turn.complete(done('answer'))
   await clock.settle()
   expect(seen.told.at(-1).session_title).toBe('Fix the cart totals')
+})
+
+test('in a terminal the title that Claude made up is used, unless the user gave one', async ($, on) => {
+  const made = '{"type":"ai-title","aiTitle":"Fix cart totals","sessionId":"session-1"}\n', given = '{"type":"custom-title","customTitle":"Cart","sessionId":"session-1"}\n'
+  const { clock, seen } = world(on, { entry: 'cli', records: [made, made + given] })
+  await $.session.start(TERMINAL)
+  await clock.settle()
+  await $.turn.start(turn())
+  await clock.settle()
+  expect(seen.told.map((m) => m.session_title)).toEqual(['Fix cart totals', 'Cart'])
+})
+
+test('after /clear or /resume the new conversation shows at once, and the old one leaves', async ($, on) => {
+  const { clock, seen } = world(on, { entry: 'cli' })
+  await $.session.start(TERMINAL)
+  await $.classic.UserPromptSubmit({ prompt: 'x', session_title: 'Cart totals' })
+  await $.session.load({} as any)
+  await clock.settle()
+  expect(events(seen.told)).toBe('SessionStart SessionEnd SessionStart')
+  expect(seen.told.map((m) => m.session_id)).toEqual(['session-1', 'session-1', 'session-2'])
+  expect(seen.told[2].session_title).toBe('')  // the old title does not belong to it
+})
+
+test('a conversation that stays, as after a rewind, is not announced again', async ($, on) => {
+  const { clock, seen } = world(on, { entry: 'cli', goesOnAs: 'session-1' })
+  await $.session.start(TERMINAL)
+  await $.session.load({} as any)
+  await clock.settle()
+  expect(events(seen.told)).toBe('SessionStart')
 })
 
 for (const record of ['', 'nonsense', '{"type":"custom-title"}', '[]']) {
