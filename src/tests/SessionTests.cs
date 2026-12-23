@@ -1,0 +1,310 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace SessionNotifier
+{
+    static partial class Tests
+    {
+        static readonly DateTime T0 = new DateTime(2026, 12, 23, 10, 0, 0, DateTimeKind.Utc);
+        static DateTime At(double seconds) { return T0.AddSeconds(seconds); }
+
+        /// A message as the helper sends it: event, session, then name and value pairs.
+        static Dictionary<string, string> Msg(string name, string session, params string[] more)
+        {
+            var m = new Dictionary<string, string> { { "event", name }, { "session", session }, { "client", "Claude" }, { "start", "/home/me/" + session } };
+            for (int i = 0; i < more.Length; i += 2) m[more[i]] = more[i + 1];
+            return m;
+        }
+
+        static Dictionary<string, string> AskMsg(string id, string session, string command, string kind = "permission")
+        {
+            return Msg("PermissionRequest", session, "id", id, "kind", kind, "tool", "Bash", "text", command, "match", "Bash:" + command);
+        }
+
+        static string Names(IEnumerable<Session> list) { return string.Join(" ", list.Select(s => s.Name)); }
+        static string Asks(Sessions s) { return string.Join(" ", s.Ordered().SelectMany(x => x.Asks).Select(a => a.Id)); }
+
+        static void SessionTests()
+        {
+            Test("a new session is idle and named after its start folder", () =>
+            {
+                var s = new Sessions();
+                s.Event(Msg("SessionStart", "payments-api"), At(0));
+                Equal("payments-api", s.Ordered().Single().Name);
+                Equal(State.Idle, s.Ordered().Single().State);
+            });
+
+            Test("a prompt makes a session working, and the end of the turn makes it finished", () =>
+            {
+                var s = new Sessions();
+                s.Event(Msg("UserPromptSubmit", "a"), At(0));
+                Equal(State.Working, s.Ordered().Single().State);
+                s.Event(Msg("Stop", "a", "summary", "All tests pass"), At(9));
+                Equal(State.Finished, s.Ordered().Single().State);
+                Equal("All tests pass", s.Ordered().Single().Summary);
+            });
+
+            Test("an error counts as finished, and an interrupt as idle", () =>
+            {
+                var s = new Sessions();
+                s.Event(Msg("UserPromptSubmit", "a"), At(0));
+                s.Event(Msg("StopFailure", "a", "summary", "Stopped: rate limit"), At(1));
+                Equal(State.Finished, s.Ordered().Single().State);
+                s.Event(Msg("UserPromptSubmit", "a"), At(2));
+                s.Event(Msg("Interrupt", "a"), At(3));
+                Equal(State.Idle, s.Ordered().Single().State);
+            });
+
+            Test("the list shows needs you, finished, working, then idle", () =>
+            {
+                var s = new Sessions();
+                s.Event(Msg("SessionStart", "idle"), At(0));
+                s.Event(Msg("UserPromptSubmit", "working"), At(1));
+                s.Event(Msg("Stop", "finished"), At(2));
+                s.Event(AskMsg("1", "asking", "ls"), At(3));
+                Equal("asking finished working idle", Names(s.Ordered()));
+            });
+
+            Test("a title wins over the folder, and a changed folder does not rename", () =>
+            {
+                var s = new Sessions();
+                s.Event(Msg("SessionStart", "a"), At(0));
+                s.Event(Msg("UserPromptSubmit", "a", "start", "/home/me/a/deeper"), At(1));
+                Equal("a", s.Ordered().Single().Name);
+                s.Event(Msg("UserPromptSubmit", "a", "title", "Fix the refunds"), At(2));
+                s.Event(Msg("Stop", "a"), At(3));
+                Equal("Fix the refunds", s.Ordered().Single().Name);
+            });
+
+            Test("sessions with the same name are told apart, others are not marked", () =>
+            {
+                var s = new Sessions();
+                s.Event(Msg("UserPromptSubmit", "1", "start", "/x/shop", "prompt", "Fix the cart"), At(0));
+                s.Event(Msg("UserPromptSubmit", "2", "start", "/y/shop", "prompt", "Add a coupon"), At(1));
+                s.Event(Msg("UserPromptSubmit", "3", "start", "/y/docs", "prompt", "Check links"), At(2));
+                Equal("Fix the cart|Add a coupon|", string.Join("|", s.Ordered().Select(x => s.Hint(x))));
+            });
+
+            Test("requests queue oldest first, also two from one session", () =>
+            {
+                var s = new Sessions();
+                s.Event(AskMsg("1", "a", "one"), At(0));
+                s.Event(AskMsg("2", "b", "two"), At(1));
+                s.Event(AskMsg("3", "a", "three"), At(2));
+                Equal("1", s.NextAsk.Id);
+                s.Answered("1", At(3));
+                Equal("2", s.NextAsk.Id);
+                s.Answered("2", At(4));
+                Equal("3", s.NextAsk.Id);
+            });
+
+            Test("Later takes a request off the alert but keeps it waiting", () =>
+            {
+                var s = new Sessions();
+                s.Event(AskMsg("1", "a", "ls"), At(0));
+                s.Later("1");
+                Equal(null, s.NextAsk);
+                Equal("1", Asks(s));
+                Equal(State.NeedsYou, s.Ordered().Single().State);
+            });
+
+            Test("Later on a Codex request hands it back to Codex", () =>
+            {
+                var s = new Sessions();
+                var ended = new List<string>();
+                s.Settled = a => ended.Add(a.Id);
+                var m = AskMsg("1", "a", "ls"); m["client"] = "Codex";
+                s.Event(m, At(0));
+                s.Later("1");
+                Equal("1", string.Join(" ", ended));
+                Equal(AskKind.TimedOut, s.Ordered().Single().Asks.Single().Kind);
+            });
+
+            Test("the same command finishing settles only that request", () =>
+            {
+                var s = new Sessions();
+                var ended = new List<string>();
+                s.Settled = a => ended.Add(a.Id);
+                s.Event(AskMsg("1", "a", "make"), At(0));
+                s.Event(AskMsg("2", "a", "rm old"), At(1));
+                s.Event(AskMsg("3", "b", "make"), At(2));
+                s.Event(Msg("PostToolUse", "a", "match", "Bash:make"), At(5));
+                Equal("2 3", Asks(s));
+                s.Event(Msg("PostToolUseFailure", "a", "match", "Bash:rm old"), At(6));
+                Equal("3", Asks(s));
+                Equal("1 2", string.Join(" ", ended));
+            });
+
+            Test("a reminder, another command or an earlier command reporting late settles nothing", () =>
+            {
+                var s = new Sessions();
+                s.Event(AskMsg("1", "a", "make"), At(10));
+                s.Event(Msg("Notification", "a"), At(16));
+                s.Event(Msg("PostToolUse", "a", "match", "Bash:ls"), At(17));
+                s.Event(Msg("PostToolUse", "a", "match", "Bash:make", "time", At(9).Ticks.ToString()), At(18));
+                s.Event(Msg("Stop", "a", "time", At(8).Ticks.ToString()), At(19));
+                Equal("1", Asks(s));
+                Equal(State.NeedsYou, s.Ordered().Single().State);
+            });
+
+            foreach (var ending in new[] { "Stop", "StopFailure", "Interrupt", "UserPromptSubmit", "SessionEnd" })
+                Test(ending + " settles every request of that session and no other", () =>
+                {
+                    var s = new Sessions();
+                    s.Event(AskMsg("1", "a", "one"), At(0));
+                    s.Event(AskMsg("2", "a", "two"), At(1));
+                    s.Event(AskMsg("3", "b", "three"), At(2));
+                    s.Event(Msg(ending, "a"), At(3));
+                    Equal("3", Asks(s));
+                });
+
+            Test("questions and plans cannot be answered on the notch", () =>
+            {
+                var s = new Sessions();
+                s.Event(AskMsg("1", "a", "Tea or coffee?", "question"), At(0));
+                s.Event(AskMsg("2", "b", "Refactor", "plan"), At(1));
+                s.Event(AskMsg("3", "c", "ls"), At(2));
+                Equal("False False True", string.Join(" ", s.Ordered().Select(x => x.Asks[0].CanAnswer)));
+                Equal(null, s.Answered("1", At(3)));
+                Equal("1 2 3", Asks(s));
+            });
+
+            Test("an unknown kind of request cannot be answered", () =>
+            {
+                var s = new Sessions();
+                s.Event(AskMsg("1", "a", "ls", "something new"), At(0));
+                Equal(false, s.NextAsk.CanAnswer);
+            });
+
+            Test("a helper that ran out of time leaves the session waiting without Allow", () =>
+            {
+                var s = new Sessions();
+                s.Event(AskMsg("1", "a", "ls"), At(0));
+                s.HelperGone("1", true);
+                Equal(State.NeedsYou, s.Ordered().Single().State);
+                Equal(false, s.NextAsk.CanAnswer);
+                Equal(null, s.Answered("1", At(1)));
+            });
+
+            Test("a helper that was stopped takes its request with it", () =>
+            {
+                var s = new Sessions();
+                s.Event(Msg("UserPromptSubmit", "a"), At(0));
+                s.Event(AskMsg("1", "a", "ls"), At(1));
+                s.HelperGone("1", false);
+                Equal(null, s.NextAsk);
+                Equal(State.Working, s.Ordered().Single().State);
+            });
+
+            Test("an answer goes to its own request only, and only once", () =>
+            {
+                var s = new Sessions();
+                s.Event(AskMsg("1", "a", "one"), At(0));
+                s.Event(AskMsg("2", "b", "two"), At(1));
+                Equal("2", s.Answered("2", At(2)).Id);
+                Equal("1", Asks(s));
+                Equal(null, s.Answered("2", At(3)));
+                Equal(State.Working, s.Ordered().Single(x => x.Id == "b").State);
+            });
+
+            Test("a finished alert lasts 6 seconds, and longer while the pointer is over it", () =>
+            {
+                var s = new Sessions();
+                s.Event(Msg("Stop", "a"), At(0));
+                s.Tick(At(5.9), false); Equal("a", s.JustFinished.Id);
+                s.Tick(At(8), true); Equal("a", s.JustFinished.Id);
+                s.Tick(At(8.1), false); Equal(null, s.JustFinished);
+                Equal(State.Finished, s.Ordered().Single().State);
+            });
+
+            Test("a finished alert goes when its session starts working again or ends", () =>
+            {
+                var s = new Sessions();
+                s.Event(Msg("Stop", "a"), At(0));
+                s.Event(Msg("UserPromptSubmit", "a"), At(1));
+                Equal(null, s.JustFinished);
+                s.Event(Msg("Stop", "a"), At(2));
+                s.Event(Msg("SessionEnd", "a"), At(3));
+                Equal(null, s.JustFinished);
+            });
+
+            Test("Dismiss and Open session turn finished into idle", () =>
+            {
+                var s = new Sessions();
+                s.Event(Msg("Stop", "a"), At(0));
+                s.Event(Msg("Stop", "b"), At(1));
+                s.Dismiss("a"); s.Opened("b");
+                Equal("Idle Idle", string.Join(" ", s.Ordered().Select(x => x.State)));
+                Equal(null, s.JustFinished);
+            });
+
+            Test("Open session folds a request but keeps it waiting", () =>
+            {
+                var s = new Sessions();
+                s.Event(AskMsg("1", "a", "ls"), At(0));
+                s.Opened("a");
+                Equal(null, s.NextAsk);
+                Equal("1", Asks(s));
+            });
+
+            Test("a session is forgotten after 12 silent hours, and its helper is let go", () =>
+            {
+                var s = new Sessions();
+                var ended = new List<string>();
+                s.Settled = a => ended.Add(a.Id);
+                s.Event(AskMsg("1", "old", "ls"), At(0));
+                s.Event(Msg("Stop", "new"), At(3600));
+                s.Tick(At(12 * 3600 - 1), false);
+                Equal(2, s.Ordered().Count);
+                s.Tick(At(12 * 3600 + 1), false);
+                Equal("new", Names(s.Ordered()));
+                Equal("1", string.Join(" ", ended));
+            });
+
+            Test("an event from before the last change does not bring the old state back", () =>
+            {
+                var s = new Sessions();
+                s.Event(Msg("Stop", "a", "time", At(5).Ticks.ToString()), At(5.1));
+                s.Event(Msg("UserPromptSubmit", "a", "time", At(4).Ticks.ToString()), At(5.2));
+                Equal(State.Finished, s.Ordered().Single().State);
+            });
+
+            Test("a command that finishes late does not reopen a finished session", () =>
+            {
+                var s = new Sessions();
+                s.Event(Msg("Stop", "a"), At(5));
+                s.Event(Msg("PostToolUse", "a", "match", "Bash:ls"), At(6));
+                Equal(State.Finished, s.Ordered().Single().State);
+            });
+
+            Test("a session first seen in the middle of its work counts as working", () =>
+            {
+                var s = new Sessions();
+                s.Event(Msg("PostToolUse", "a", "match", "Bash:ls"), At(0));
+                Equal(State.Working, s.Ordered().Single().State);
+            });
+
+            Test("rows keep their place while the pointer is over the list, and new ones go last", () =>
+            {
+                var s = new Sessions();
+                s.Event(Msg("UserPromptSubmit", "a"), At(0));
+                s.Event(Msg("UserPromptSubmit", "b"), At(1));
+                var frozen = s.Ordered().Select(x => x.Id).ToList();
+                s.Event(AskMsg("1", "c", "ls"), At(2));
+                s.Event(AskMsg("2", "b", "ls"), At(3));
+                Equal("a b c", Names(s.Ordered(frozen)));
+                Equal("c b a", Names(s.Ordered()));
+            });
+
+            Test("a message without a session or with an unknown event changes nothing", () =>
+            {
+                var s = new Sessions();
+                s.Event(new Dictionary<string, string> { { "event", "Stop" } }, At(0));
+                s.Event(new Dictionary<string, string>(), At(0));
+                s.Event(Msg("SomethingNew", "a"), At(0));
+                Equal(0, s.Ordered().Count);
+            });
+        }
+    }
+}

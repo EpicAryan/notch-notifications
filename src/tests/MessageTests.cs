@@ -1,0 +1,120 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+
+namespace SessionNotifier
+{
+    static partial class Tests
+    {
+        static bool Refuses(Action action)
+        {
+            try { action(); return false; }
+            catch (FormatException) { return true; }
+        }
+
+        static Dictionary<string, string> FromHook(string json) { return HookEvent.From(json, "Claude", "terminal", "/home/me/shop", T0); }
+
+        static string AskJson(string tool, string input)
+        {
+            return "{\"session_id\":\"abc\",\"cwd\":\"/home/me/shop/src\",\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"" + tool + "\",\"tool_input\":" + input + "}";
+        }
+
+        static void MessageTests()
+        {
+            Test("JSON is read, with nesting, escapes and numbers", () =>
+            {
+                var o = (Dictionary<string, object>)Json.Parse(" {\"a\": [1, -2.5e2, true, null], \"b\": {\"c\": \"x\\n\\u00e9\\\"\\/\\ud83d\\ude00\"}} ");
+                Equal("1 -250 True ", string.Join(" ", (List<object>)o["a"]));
+                Equal("x\né\"/😀", ((Dictionary<string, object>)o["b"])["c"]);
+            });
+
+            Test("anything that is not exactly JSON is refused", () =>
+            {
+                foreach (string bad in new[] { "", " ", "{", "[1,]", "{\"a\":1,}", "{\"a\" 1}", "{a:1}", "\"open", "\"a\nb\"", "\"\\x\"", "\"\\u12\"", "01", "1.", "+1", "tru", "nul", "{} {}", "{\"a\":1,\"a\":2}", "'a'", new string('[', 100000) })
+                    True(Refuses(() => Json.Parse(bad)), "accepted: " + (bad.Length > 40 ? bad.Substring(0, 40) : bad));
+            });
+
+            Test("the same content is written the same way, whatever its order", () =>
+                Equal(Json.Write(Json.Parse("{\"b\":[1,\"x\\n\"],\"a\":{\"d\":null,\"c\":false}}")), Json.Write(Json.Parse("{ \"a\":{\"c\":false,\"d\":null}, \"b\":[1.0,\"x\\u000a\"] }"))));
+
+            Test("a message survives the pipe format", () =>
+            {
+                var m = new Dictionary<string, string> { { "text", "rm -rf ./a\nb é 日本 😀" }, { "empty", "" }, { "long", new string('x', 100000) } };
+                var back = Wire.Unpack(Wire.Pack(m));
+                Equal(3, back.Count);
+                foreach (var pair in m) Equal(pair.Value, back[pair.Key]);
+            });
+
+            Test("a damaged message is refused and never crashes", () =>
+            {
+                byte[] good = Wire.Pack(new Dictionary<string, string> { { "event", "Stop" }, { "session", "abc" } });
+                for (int cut = 0; cut < good.Length; cut++) True(Refuses(() => Wire.Unpack(good.Take(cut).ToArray())), "accepted when cut at " + cut);
+                True(Refuses(() => Wire.Unpack(good.Concat(new byte[] { 1 }).ToArray())), "accepted with an extra byte");
+                var random = new Random(3);
+                for (int i = 0; i < 3000; i++)
+                {
+                    byte[] bytes = (byte[])good.Clone();
+                    for (int n = random.Next(1, 5); n > 0; n--) bytes[random.Next(bytes.Length)] = (byte)random.Next(256);
+                    try { Wire.Unpack(bytes); } catch (FormatException) { }
+                }
+            });
+
+            Test("a hook event becomes a message without private extras", () =>
+            {
+                var m = FromHook("{\"session_id\":\"abc\",\"cwd\":\"/home/me/shop/src\",\"hook_event_name\":\"Stop\",\"session_title\":\"Shop work\",\"transcript_path\":\"/secret\",\"last_assistant_message\":\"\\n## **Done.** All `42` tests pass\\nMore text\"}");
+                Equal("Stop|abc|Claude|terminal|/home/me/shop|Shop work|Done. All 42 tests pass", string.Join("|", new[] { "event", "session", "client", "place", "start", "title", "summary" }.Select(k => m[k])));
+                True(!m.Values.Any(v => v.Contains("secret") || v.Contains("More text")), "only what is needed is sent");
+            });
+
+            Test("a prompt is shortened to its beginning, and an error says what it was", () =>
+            {
+                Equal(200, FromHook("{\"session_id\":\"a\",\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"" + new string('p', 5000) + "\"}")["prompt"].Length);
+                Equal("Stopped by an error: rate limit", FromHook("{\"session_id\":\"a\",\"hook_event_name\":\"StopFailure\",\"error\":\"rate_limit\"}")["summary"]);
+            });
+
+            Test("each tool shows what it is about to do", () =>
+            {
+                Func<string, string, string> shown = (tool, input) => FromHook(AskJson(tool, input))["text"];
+                Equal("ls -la\npwd", shown("Bash", "{\"command\":\"ls -la\\npwd\",\"description\":\"harmless, trust me\"}"));
+                Equal("/a/b.ts", shown("Edit", "{\"file_path\":\"/a/b.ts\",\"old_string\":\"x\",\"new_string\":\"y\"}"));
+                Equal("/a/n.ipynb", shown("NotebookEdit", "{\"notebook_path\":\"/a/n.ipynb\"}"));
+                Equal("https://x.example/a", shown("WebFetch", "{\"url\":\"https://x.example/a\",\"prompt\":\"read\"}"));
+                Equal("mcp__mail__send\n{\"body\":\"hi\",\"to\":\"bob\"}", shown("mcp__mail__send", "{\"to\":\"bob\",\"body\":\"hi\"}"), "with the whole name of the tool, however long");
+                Equal("{\"file\":1}", shown("Edit", "{\"file\":1}"));
+            });
+
+            Test("permission, question and plan are told apart, and each request has its own ID", () =>
+            {
+                var a = FromHook(AskJson("Bash", "{\"command\":\"ls\"}")); var b = FromHook(AskJson("Bash", "{\"command\":\"ls\"}"));
+                Equal("permission", a["kind"]); True(a["id"] != b["id"] && a["id"].Length >= 32, "IDs differ");
+                var q = FromHook(AskJson("AskUserQuestion", "{\"questions\":[{\"question\":\"Tea or coffee?\",\"options\":[]}]}"));
+                Equal("question|Tea or coffee?", q["kind"] + "|" + q["text"]);
+                var p = FromHook(AskJson("ExitPlanMode", "{\"plan\":\"# Move refunds\\n1. Do it\"}"));
+                Equal("plan|Move refunds", p["kind"] + "|" + p["text"]);
+            });
+
+            Test("a request that cannot be shown in full can only be answered in Claude", () =>
+            {
+                foreach (string input in new[] { "{\"command\":\"\"}", "{\"command\":\"" + new string('x', 200001) + "\"}", "{}", "null", "\"text\"" })
+                    Equal("unclear", FromHook(AskJson("Bash", input))["kind"], input.Length > 50 ? "very long" : input);
+                Equal("unclear", FromHook("{\"session_id\":\"a\",\"hook_event_name\":\"PermissionRequest\"}")["kind"]);
+            });
+
+            Test("a finished command matches its own request and no other", () =>
+            {
+                string ask = FromHook(AskJson("Bash", "{\"command\":\"make\",\"description\":\"Build\"}"))["match"];
+                Func<string, string, string> done = (tool, input) => FromHook(AskJson(tool, input).Replace("PermissionRequest", "PostToolUse"))["match"];
+                Equal(ask, done("Bash", "{\"description\":\"Build\",\"command\":\"make\"}"));
+                True(ask != done("Bash", "{\"command\":\"make all\",\"description\":\"Build\"}") && ask != done("PowerShell", "{\"command\":\"make\",\"description\":\"Build\"}"), "others differ");
+                True(!ask.Contains("make"), "the command itself is not repeated");
+            });
+
+            Test("input that is not a usable hook event is ignored", () =>
+            {
+                foreach (string bad in new[] { "", "not json", "[]", "null", "{}", "{\"hook_event_name\":\"Stop\"}", "{\"session_id\":\"a\"}", "{\"session_id\":5,\"hook_event_name\":\"Stop\"}" })
+                    Equal(null, FromHook(bad), bad);
+            });
+        }
+    }
+}
