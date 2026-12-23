@@ -30,7 +30,8 @@ namespace SessionNotifier
             };
             if (name == "UserPromptSubmit") m["prompt"] = Short(Text(hook, "prompt"));
             if (name == "Stop") m["summary"] = FirstLine(Text(hook, "last_assistant_message"));
-            if (name == "StopFailure") m["summary"] = "Stopped by an error: " + Short(Text(hook, "error").Replace('_', ' '));
+            string error = Short(Text(hook, "error").Replace('_', ' '));
+            if (name == "StopFailure") m["summary"] = "Stopped by an error" + (error == "" ? "" : ": " + error);
             if (name == "PostToolUse" || name == "PostToolUseFailure") m["match"] = Match(hook);
             if (name == "PermissionRequest") AddRequest(m, hook);
             return m;
@@ -68,6 +69,8 @@ namespace SessionNotifier
             // would change, and that nothing else will be heard from the session ("brief").
             var notch = hook.TryGetValue("notch", out value) ? value as Dictionary<string, object> : null;
             string effect = notch == null ? "" : Text(notch, "effect").Trim();
+            bool unboxed = input != null && input.TryGetValue("dangerouslyDisableSandbox", out value) && value is bool && (bool)value;
+            if (effect == "" && unboxed) effect = "Would run outside the sandbox";
             m["effect"] = effect.Length <= 300 ? effect : effect.Substring(0, char.IsHighSurrogate(effect[298]) ? 298 : 299) + "…";
             m["brief"] = notch != null && notch.TryGetValue("brief", out value) && value is bool && (bool)value ? "yes" : "";
         }

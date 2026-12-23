@@ -1,0 +1,4 @@
+{
+  "description": "Session Notifier: tells the notch what this session is doing.",
+  "modules": ["./session-notifier.mjs"]
+}

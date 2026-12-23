@@ -1,0 +1,5 @@
+{
+  "name": "session-notifier",
+  "version": "0.1.0",
+  "description": "Shows this session on the Session Notifier notch, and answers permission prompts from there."
+}

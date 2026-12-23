@@ -71,6 +71,7 @@ namespace SessionNotifier
             {
                 Equal(200, FromHook("{\"session_id\":\"a\",\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"" + new string('p', 5000) + "\"}")["prompt"].Length);
                 Equal("Stopped by an error: rate limit", FromHook("{\"session_id\":\"a\",\"hook_event_name\":\"StopFailure\",\"error\":\"rate_limit\"}")["summary"]);
+                Equal("Stopped by an error", FromHook("{\"session_id\":\"a\",\"hook_event_name\":\"StopFailure\"}")["summary"]);
             });
 
             Test("each tool shows what it is about to do", () =>
@@ -110,6 +111,13 @@ namespace SessionNotifier
                 True(cut.Length <= 400 && cut.EndsWith("…"), "a cut can be seen");
                 foreach (string odd in new[] { "5", "null", "{}", "{\"effect\":5,\"brief\":\"no\"}", "[true]" })
                     Equal("|", held(odd)["effect"] + "|" + held(odd)["brief"], odd);
+            });
+
+            Test("a command that would leave the sandbox says so", () =>
+            {
+                Func<string, string> effect = input => FromHook(AskJson("Bash", input))["effect"];
+                Equal("Would run outside the sandbox", effect("{\"command\":\"ls\",\"dangerouslyDisableSandbox\":true}"));
+                foreach (string usual in new[] { "{\"command\":\"ls\"}", "{\"command\":\"ls\",\"dangerouslyDisableSandbox\":false}" }) Equal("", effect(usual), usual);
             });
 
             Test("a finished command matches its own request and no other", () =>

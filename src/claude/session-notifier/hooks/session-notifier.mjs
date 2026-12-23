@@ -1,0 +1,162 @@
+// Session Notifier: shows this Claude session on the notch, and answers its permission prompts from there.
+//
+// Each message starts the notch's helper, a small Windows program that hands it over and ends. For a permission prompt
+// the helper waits for a click instead. If no notch is running it ends at once, and Claude goes on as usual.
+//
+// Nothing here can allow a command by itself. Only the helper can say "allow", and only after a click on Allow.
+// Claude's own prompt stays open the whole time, and the first answer counts.
+
+const HELPER = "@NOTCH_HELPER@"; // filled in by the installer
+
+let place = null; // where this session runs; null means that no person is there, so it is not shown
+let title = ""; // as Claude last passed it on
+let queue = Promise.resolve(); // messages go out one after the other, so they arrive in the right order
+const prompts = new Set(); // permission prompts that are on the notch now
+let isWaiting = false; // Claude says that the session waits for the user
+
+export function register(on) {
+  on("session.start", async ($, e, next) => {
+    const entry = await $.env.get("CLAUDE_CODE_ENTRYPOINT");
+    place = entry === "claude-desktop" ? "desktop app" : e.isInteractive ? "terminal" : null;
+    tell($, { hook_event_name: "SessionStart" });
+    return next(e);
+  });
+
+  on("classic.UserPromptSubmit", ($, e, next) => {
+    title = e.session_title || title;
+    return next(e);
+  });
+
+  // Turns of subagents (agentId) are part of the session's own turn.
+  on("turn.start", ($, e, next) => {
+    if (e.agentId === undefined) {
+      tell($, { hook_event_name: "UserPromptSubmit", prompt: e.text.slice(0, 200) });
+    }
+    return next(e);
+  });
+
+  on("turn.complete", ($, e, next) => {
+    if (e.agentId === undefined) {
+      letGo(() => true);
+      tell($, e.reason === "answer" ? { hook_event_name: "Stop", last_assistant_message: e.answer.slice(0, 1000) }
+        : { hook_event_name: e.reason === "aborted" ? "Interrupt" : "StopFailure" });
+    }
+    return next(e);
+  });
+
+  on("classic.PermissionRequest", async ($, e, next) => {
+    const behavior = place === null ? null : await ask($, e);
+    if (behavior === "allow") {
+      return { decision: { behavior } };
+    }
+    if (behavior === "deny") {
+      return { decision: { behavior, message: "The user rejected this on the Session Notifier notch." } };
+    }
+    return next(e); // no decision: Claude's own prompt decides
+  });
+
+  // Signs that a prompt was answered in Claude itself, so the notch must let go of it.
+  on("session.state", ($, e, next) => {
+    isWaiting = e.status === "waiting";
+    if (!isWaiting) {
+      // Look again a moment later: the next prompt may already be there, and this news may be about the one before.
+      const now = [...prompts];
+      $.clock.after(300, () => letGo((prompt) => !isWaiting && now.includes(prompt)));
+    }
+    return next(e);
+  });
+  on("classic.PostToolUse", ($, e, next) => {
+    letGo((prompt) => prompt.about === about(e));
+    return next(e);
+  });
+  on("classic.PostToolUseFailure", ($, e, next) => {
+    letGo((prompt) => prompt.about === about(e));
+    return next(e);
+  });
+
+  // The session closes and does not wait, so here the helper is started as a program of its own.
+  on("session.end", async ($, e, next) => {
+    try {
+      if (place !== null) {
+        const { argv, input } = await request($, { hook_event_name: "SessionEnd", session_id: e.sessionId });
+        await $.process.run(["setsid", "-f", "bash", "-c", 'printf %s "$1" | "${@:2}" > /dev/null 2>&1', "notch", input, ...argv], { cwd: "/", timeoutMs: 2000 });
+      }
+    } catch {
+      // the notch forgets a silent session by itself
+    }
+    return next(e);
+  });
+}
+
+/** What a prompt is about, to recognise the same call when it reports back. */
+function about(e) {
+  return JSON.stringify([e.tool_name, e.tool_input]);
+}
+
+/** The helper's command line and what it reads: the same JSON that Claude gives a settings hook. */
+async function request($, message) {
+  const root = await $.session.root();
+  return {
+    argv: [HELPER, "--client", "Claude", "--place", place, "--start", root],
+    input: JSON.stringify({ session_id: await $.session.id(), cwd: root, session_title: await titleInApp($), ...message }),
+  };
+}
+
+/**
+ * The title that the desktop app shows. Claude passes it on only from the second prompt, so look for it in the session's
+ * own record. Only the title's line is read. That line is not documented, so without it the last title passed on is used.
+ */
+async function titleInApp($) {
+  try {
+    const { transcriptPath } = await $.session.info();
+    const find = 'grep -a "^{\\"type\\":\\"custom-title\\"" "$1" | tail -n 1';
+    const { stdout } = await $.process.run(["bash", "-c", find, "title", transcriptPath], { cwd: "/", timeoutMs: 3000 });
+    return JSON.parse(stdout).customTitle || title;
+  } catch {
+    return title;
+  }
+}
+
+/** Sends a message to the notch. Claude never waits for it, and a failure changes nothing. */
+function tell($, message) {
+  if (place === null) {
+    return;
+  }
+  const made = request($, message);
+  queue = Promise.all([made, queue]).then(([{ argv, input }]) => $.process.run(argv, { cwd: "/", stdin: input, timeoutMs: 10000 })).catch(() => {});
+}
+
+/** Shows a permission prompt on the notch. Resolves "allow" or "deny" after a click there, and null for anything else. */
+async function ask($, e) {
+  const prompt = { about: about(e), over: false, helper: null };
+  prompts.add(prompt);
+  try {
+    const { argv, input } = await request($, { hook_event_name: "PermissionRequest", tool_name: e.tool_name, tool_input: e.tool_input });
+    await queue;
+    if (prompt.over) {
+      return null;
+    }
+    prompt.helper = $.process.spawn({ argv: [...argv, "--wait", "86400"], cwd: "/", input }); // a day: as long as Claude's own prompt
+    let said = "";
+    for await (const { stream, text } of prompt.helper) {
+      said += stream === "stdout" ? text : "";
+    }
+    const { behavior } = JSON.parse(said).hookSpecificOutput.decision;
+    // Only while Claude still waits: an Allow must never follow an answer that was given in Claude itself.
+    return isWaiting && !prompt.over && (behavior === "allow" || behavior === "deny") ? behavior : null;
+  } catch {
+    return null;
+  } finally {
+    prompts.delete(prompt);
+  }
+}
+
+/** Takes prompts off the notch by stopping their helpers. */
+function letGo(which) {
+  for (const prompt of prompts) {
+    if (which(prompt)) {
+      prompt.over = true;
+      void prompt.helper?.return().catch(() => {});
+    }
+  }
+}
