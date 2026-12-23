@@ -291,13 +291,17 @@ namespace SessionNotifier
             foreach (var s in v.Rows)
             {
                 var hit = new Hit { Action = "row", Id = s.Id, Area = new Rectangle(S(6), y, S(332), S(52)) };
-                p.Hits.Add(hit);
-                if (v.Hover == hit.Key) Fill(p, hit.Area, 9, RowHover);
-                Mark(p, s.State, S(16), y + S(19));
-
-                string label = Words.StateOf(s) + ", " + Words.Age(v.Now - s.StateSince), hint = v.Sessions.Hint(s);
+                var dismiss = new Hit { Action = "dismiss", Id = s.Id };
+                bool hover = v.Hover == hit.Key || v.Hover == dismiss.Key, canDismiss = hover && s.State == State.Finished;
+                string label = canDismiss ? "Dismiss" : Words.StateOf(s) + ", " + Words.Age(v.Now - s.StateSince), hint = v.Sessions.Hint(s);
                 float right = S(328) - Width(label, small), room = right - S(12) - S(42);
-                Write(p, label, small, s.State == State.NeedsYou ? OrangeInk : s.State == State.Finished ? Ink : Faint, right, y, S(52));
+
+                dismiss.Area = new Rectangle((int)right - S(8), y, (int)Width(label, small) + S(16), S(52));
+                if (canDismiss) p.Hits.Add(dismiss);  // before its row, because it lies on it
+                p.Hits.Add(hit);
+                if (hover) Fill(p, hit.Area, 9, RowHover);
+                Mark(p, s.State, S(16), y + S(19));
+                Write(p, label, small, s.State == State.NeedsYou ? OrangeInk : s.State == State.Finished && v.Hover != hit.Key ? Ink : Faint, right, y, S(52));
                 Write(p, Cut(s.Name, strong, room), strong, Ink, S(42), y + S(10), S(16));
                 Write(p, Cut(Words.Where(s) + (hint == "" ? "" : " · " + hint), small, room), small, Faint, S(42), y + S(28), S(15));
                 y += S(52);

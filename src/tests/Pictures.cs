@@ -21,6 +21,8 @@ namespace SessionNotifier
             Save(folder, "08-rest-bottom-waiting", s, Mode.Rest, Edge.Bottom);
             Save(folder, "20-alert-bottom", s, Mode.Alert, Edge.Bottom);
             Save(folder, "21-list-left-hover", s, Mode.List, Edge.Left, v => v.Hover = "row:docs-cleanup");
+            Save(folder, "25-list-dismiss", s, Mode.List, Edge.Top, v => v.Hover = "row:admin-dashboard");
+            Save(folder, "26-list-dismiss-hover", s, Mode.List, Edge.Top, v => v.Hover = "dismiss:admin-dashboard");
             Save(folder, "22-list-float-hover", s, Mode.List, Edge.Float, v => v.Hover = "allow:1");
             Save(folder, "23-rest-float", s, Mode.Rest, Edge.Float);
             Save(folder, "24-list-bottom", s, Mode.List, Edge.Bottom);

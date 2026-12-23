@@ -182,8 +182,8 @@ namespace SessionNotifier
                 case "open":
                     open = pinned = false;
                     if (hit.Action == "row" && Sessions.Choose(hit.Id)) break;  // its alert opens instead
-                    Sessions.Opened(hit.Id);
                     OpenSession(hit.Id);
+                    Sessions.Opened(hit.Id);  // a paused session leaves the notch here
                     break;
             }
         }

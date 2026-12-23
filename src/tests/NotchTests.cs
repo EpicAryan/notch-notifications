@@ -241,6 +241,22 @@ namespace SessionNotifier
                 var d = new Desk().Got(m).Wait(1).Click("reject:1"); True(d.Says("Rejected"), "it says so"); d.Wait(2.1); Equal(false, d.Notch.Visible);
             });
 
+            Test("a finished row offers Dismiss under the pointer", () =>
+            {
+                var d = new Desk().Got(Msg("Stop", "a")).Got(Msg("UserPromptSubmit", "b")).Wait(10).Over().Wait(1); Equal(false, d.Says("Dismiss"));
+                d.To("row:b"); Equal(false, d.Says("Dismiss"), "nothing to dismiss there");
+                d.To("row:a"); True(d.Says("Dismiss"), "it says so"); d.Click("dismiss:a");
+                Equal(State.Idle, d.Notch.Sessions.ById("a").State); Equal("", d.All, "it is not opened"); Equal(Mode.List, d.Notch.Mode);
+                d.To("row:a"); Equal(false, d.Has("dismiss:a"));
+            });
+
+            Test("a click on a paused session opens it and takes it off the notch", () =>
+            {
+                var d = new Desk().Got(Msg("Stop", "a", "place", "desktop app")).Got(Msg("SessionEnd", "a", "reason", "other")).Wait(10); Equal(true, d.Notch.Visible);
+                d.Notch.OpenSession = id => d.Did.Add("open " + (d.Notch.Sessions.ById(id) == null ? "nothing" : id));
+                d.Over().Wait(1).Click("row:a"); Equal("open a", d.All); Equal(false, d.Notch.Visible);
+            });
+
             Test("after an answer the list does not jump open under the pointer", () =>
             {
                 var d = new Desk().Ask("1").Wait(1).Click("allow:1").Wait(5); Equal(Mode.Rest, d.Notch.Mode);

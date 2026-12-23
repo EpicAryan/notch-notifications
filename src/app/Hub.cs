@@ -20,6 +20,7 @@ namespace SessionNotifier
             Notch.Answered = (id, allow) => Tell(id, caller => caller.Answer(allow));
             Notch.Sessions.Settled = ask => Tell(ask.Id, caller => caller.End());
             Notch.OpenSession = id => SessionWindow.Show(Notch.Sessions.ById(id));
+            Notch.Sessions.AppRuns = SessionWindow.AppRuns;
             Notch.Saved = text => Quietly(() => { File.WriteAllText(positionFile, text); return ""; });
             Window = new NotchWindow(Notch);
             server = new PipeServer(pipe, Take);

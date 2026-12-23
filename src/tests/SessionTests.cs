@@ -348,6 +348,46 @@ namespace SessionNotifier
                 Equal("c b a", Names(s.Ordered()));
             });
 
+            Test("a finished session stays when Claude pauses it, until the user has seen it", () =>
+            {
+                Func<Sessions> paused = () =>
+                {
+                    var p = new Sessions();
+                    p.Event(Msg("Stop", "a", "place", "desktop app", "summary", "All done"), At(0));
+                    p.Event(Msg("SessionEnd", "a", "reason", "other"), At(90));
+                    Equal(State.Finished, p.Ordered().Single().State); return p;
+                };
+                var s = paused(); s.Dismiss("a"); Equal(0, s.Count, "dismissed");
+                s = paused(); s.Opened("a"); Equal(0, s.Count, "opened on the notch");
+                s = paused(); s.Event(Msg("UserPromptSubmit", "a"), At(200)); Equal(State.Working, s.Ordered().Single().State, "a new prompt");
+                s = paused(); s.Event(Msg("SessionStart", "a"), At(200)); Equal(State.Idle, s.Ordered().Single().State, "opened in Claude, which starts it again");
+                s.Event(Msg("SessionEnd", "a", "reason", "other"), At(300)); Equal(0, s.Count, "paused again, with nothing new to see");
+                s = paused(); s.Tick(At(12 * 3600 + 91), false); Equal(0, s.Count, "after 12 hours");
+            });
+
+            Test("any other session goes as soon as it ends", () =>
+            {
+                foreach (string gone in new[] { "UserPromptSubmit|desktop app|other", "SessionStart|desktop app|other", "Interrupt|desktop app|other", "Stop|terminal|other",
+                                                "Stop|desktop app|clear", "Stop|desktop app|prompt_input_exit", "Stop|desktop app|logout", "Stop|desktop app|resume", "Stop|desktop app|unload" })
+                {
+                    var part = gone.Split('|');  // the last thing it did, where it runs, why it ended
+                    var s = new Sessions();
+                    s.Event(Msg(part[0], "a", "place", part[1]), At(0)); s.Event(Msg("SessionEnd", "a", "reason", part[2]), At(1)); Equal(0, s.Count, gone);
+                }
+                var old = new Sessions();
+                old.Event(Msg("Stop", "a", "place", "desktop app"), At(0)); old.Event(Msg("SessionEnd", "a"), At(1)); Equal(1, old.Count, "an older mod gives no reason");
+            });
+
+            Test("without the Claude app its paused sessions go too, and it is looked for once a minute at most", () =>
+            {
+                var s = new Sessions(); bool runs = true; int asked = 0; s.AppRuns = () => { asked++; return runs; };
+                foreach (string id in new[] { "a", "b" }) s.Event(Msg("Stop", id, "place", "desktop app"), At(0));
+                s.Tick(At(1), false); Equal(0, asked, "nothing is paused");
+                s.Event(Msg("SessionEnd", "a", "reason", "other"), At(10)); s.Tick(At(10), false); Equal(2, s.Count); Equal(At(70), s.Due(false));
+                s.Tick(At(69), false); Equal(1, asked);
+                runs = false; s.Tick(At(70), false); Equal("b", Names(s.Ordered()));
+            });
+
             Test("a session is opened by the id that the Claude app has for it, and only if it looks like one", () =>
             {
                 var s = new Sessions();

@@ -301,7 +301,7 @@ test('a session that ends says so by a program of its own, because it will not w
   await $.session.end({ reason: 'prompt_input_exit', sessionId: 'session-0', resume: { id: 'session-0' } } as any)
   await clock.settle()
   expect(seen.left.length).toBe(1)
-  expect(seen.left[0]).toMatchObject({ hook_event_name: 'SessionEnd', session_id: 'session-0' })
+  expect(seen.left[0]).toMatchObject({ hook_event_name: 'SessionEnd', session_id: 'session-0', reason: 'prompt_input_exit' })
   expect(seen.left[0].argv.slice(0, 2)).toEqual(['setsid', '-f'])
 })
 

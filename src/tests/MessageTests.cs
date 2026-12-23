@@ -72,6 +72,7 @@ namespace SessionNotifier
                 Equal(200, FromHook("{\"session_id\":\"a\",\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"" + new string('p', 5000) + "\"}")["prompt"].Length);
                 Equal("Stopped by an error: rate limit", FromHook("{\"session_id\":\"a\",\"hook_event_name\":\"StopFailure\",\"error\":\"rate_limit\"}")["summary"]);
                 Equal("Stopped by an error", FromHook("{\"session_id\":\"a\",\"hook_event_name\":\"StopFailure\"}")["summary"]);
+                Equal("other", FromHook("{\"session_id\":\"a\",\"hook_event_name\":\"SessionEnd\",\"reason\":\"other\"}")["reason"]);
             });
 
             Test("each tool shows what it is about to do", () =>

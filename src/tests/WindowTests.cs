@@ -67,6 +67,14 @@ namespace SessionNotifier
             return notch.Body.Location + new Size(hit.Area.X + hit.Area.Width / 2, hit.Area.Y + hit.Area.Height / 2);
         }
 
+        /// A notch with a pipe of its own, outside the real screens: no real click can reach it there, and it is in nobody's way.
+        static Hub Offstage(string pipe)
+        {
+            var hub = new Hub(pipe, Path.Combine(Path.GetTempPath(), pipe));
+            hub.Window.Do(now => hub.Notch.SetMonitors(new[] { Mon(-9000, -9000, 1920, 1080, true) }, now));
+            return hub;
+        }
+
         /// Wait until the guard is over, then click the only button of this kind that is showing.
         static void ClickIn(Hub hub, string action)
         {
@@ -197,7 +205,7 @@ namespace SessionNotifier
             Test("a click goes to the helper that asked, through the real pipe, and to no other", () =>
             {
                 string pipe = "SessionNotifier.Test." + Guid.NewGuid().ToString("N");
-                using (var hub = new Hub(pipe, Path.Combine(Path.GetTempPath(), pipe)))
+                using (var hub = Offstage(pipe))
                 {
                     var one = Helper(pipe, Bash("one").Replace("abc", "s1")); True(Until(() => hub.Notch.Sessions.Waiting == 1), "the first arrives");
                     var two = Helper(pipe, Bash("two").Replace("abc", "s2")); True(Until(() => hub.Notch.Sessions.Waiting == 2), "the second arrives");
@@ -216,9 +224,8 @@ namespace SessionNotifier
                     foreach (bool left in new[] { true, false })
                     {
                         string which = action + (left ? ", top left" : ", bottom right"), pipe = "SessionNotifier.Test." + Guid.NewGuid().ToString("N");
-                        using (var hub = new Hub(pipe, Path.Combine(Path.GetTempPath(), pipe)))
+                        using (var hub = Offstage(pipe))
                         {
-                            hub.Window.Do(now => hub.Notch.SetMonitors(new[] { Mon(-9000, -9000, 1920, 1080, true) }, now));  // not on the real screens
                             var helper = Helper(pipe, Bash("touch test-" + action + ".txt"), "--wait 60");
                             True(Until(() => hub.Notch.Sessions.Waiting == 1), which + ": it did not arrive");
                             foreach (int wait in new[] { 500, 400 })  // the first click is too early and must do nothing

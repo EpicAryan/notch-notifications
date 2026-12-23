@@ -34,6 +34,7 @@ namespace SessionNotifier
                 { "app", Text(notch, "app_session") }  // the id that the Claude app has for this session
             };
             if (name == "UserPromptSubmit") m["prompt"] = Short(Text(hook, "prompt"));
+            if (name == "SessionEnd") m["reason"] = Text(hook, "reason");
             if (name == "Stop") m["summary"] = FirstLine(Text(hook, "last_assistant_message"));
             string error = Short(Text(hook, "error").Replace('_', ' '));
             if (name == "StopFailure") m["summary"] = "Stopped by an error" + (error == "" ? "" : ": " + error);

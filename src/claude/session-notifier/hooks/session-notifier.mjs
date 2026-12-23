@@ -80,7 +80,7 @@ export function register(on) {
   on("session.end", async ($, e, next) => {
     try {
       if (place !== null) {
-        const { argv, input } = await request($, { hook_event_name: "SessionEnd", session_id: e.sessionId });
+        const { argv, input } = await request($, { hook_event_name: "SessionEnd", session_id: e.sessionId, reason: e.reason });
         await $.process.run(["setsid", "-f", "bash", "-c", 'printf %s "$1" | "${@:2}" > /dev/null 2>&1', "notch", input, ...argv], { cwd: "/", timeoutMs: 2000 });
       }
     } catch {

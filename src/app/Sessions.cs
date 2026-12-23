@@ -33,9 +33,11 @@ namespace SessionNotifier
         public bool Failed;              // finished because of an error
         public bool Brief;               // known only from held commands: nothing will say what it does afterwards
         public readonly List<Ask> Asks = new List<Ask>();
+        public bool Ended;               // its process has ended, but the user may not know yet that it finished
         public Ask Answered;             // the user just clicked Allow or Reject for this one, and the notch still says so
         public DateTime AnsweredAt;
 
+        public bool InClaudeApp { get { return Client == "Claude" && Place == "desktop app"; } }
         public State State { get { return Asks.Count > 0 ? State.NeedsYou : Base; } }
         public DateTime StateSince { get { return Asks.Count > 0 ? Asks.Min(a => a.Since) : Since; } }
 
@@ -49,11 +51,14 @@ namespace SessionNotifier
     sealed class Sessions
     {
         static readonly TimeSpan FinishedAlertLasts = TimeSpan.FromSeconds(6), AnswerShows = TimeSpan.FromSeconds(2);
-        static readonly TimeSpan ForgottenAfter = TimeSpan.FromHours(12);
+        static readonly TimeSpan ForgottenAfter = TimeSpan.FromHours(12), LookForApp = TimeSpan.FromMinutes(1);
 
         readonly List<Session> all = new List<Session>();  // in the order they appeared
         Session finished;
-        DateTime finishedAt;
+        DateTime finishedAt, lookForAppAt;
+
+        /// Is the Claude app running? Asked once a minute while a paused session is shown, because without the app it goes too.
+        public Func<bool> AppRuns = () => true;
 
         /// Called for each request that no longer needs an answer, so that its helper can end.
         public Action<Ask> Settled = delegate { };
@@ -103,7 +108,9 @@ namespace SessionNotifier
             var s = ById(id);
             if (name == "SessionEnd")
             {
-                if (s != null) Remove(s);
+                // The Claude app also ends the process of an idle session to save memory. If it had finished, the user should still see that.
+                if (s != null && s.State == State.Finished && s.InClaudeApp && !EndedByUser.Contains(Get(e, "reason"))) s.Ended = true;
+                else if (s != null) Remove(s);
                 return null;
             }
             bool firstSeen = s == null;
@@ -113,6 +120,7 @@ namespace SessionNotifier
                 all.Add(s);
             }
             if (Get(e, "brief") == "") s.Brief = false;
+            s.Ended = false;
             s.LastEvent = now;
             if (Get(e, "title") != "") s.Title = Get(e, "title");
             if (Get(e, "client") != "") s.Client = Get(e, "client");
@@ -123,6 +131,9 @@ namespace SessionNotifier
             DateTime sent = SentAt(e, now);
             switch (name)
             {
+                case "SessionStart":  // the user opened a paused session in Claude, which started it again
+                    if (s.Base == State.Finished) Change(s, State.Idle, sent, now);
+                    break;
                 case "UserPromptSubmit":
                     Change(s, State.Working, sent, now);
                     break;
@@ -204,6 +215,7 @@ namespace SessionNotifier
             if (s == null) return;
             if (s.Base == State.Finished) s.Base = State.Idle;
             if (finished == s) finished = null;
+            if (s.Ended) Remove(s);
         }
 
         /// The user can already see that a session finished, so it needs no alert.
@@ -227,6 +239,11 @@ namespace SessionNotifier
                 LeaveIfDone(s);
             }
             if (finished != null && !pointerOver && now - finishedAt >= FinishedAlertLasts) finished = null;
+            if (now >= lookForAppAt && all.Any(s => s.Ended))
+            {
+                lookForAppAt = now + LookForApp;
+                if (!AppRuns()) foreach (var s in all.Where(s => s.Ended).ToList()) Remove(s);
+            }
             foreach (var s in all.Where(s => now - s.LastEvent >= ForgottenAfter).ToList()) Remove(s);
         }
 
@@ -236,6 +253,7 @@ namespace SessionNotifier
             var due = all.Select(s => s.LastEvent + ForgottenAfter).ToList();
             due.AddRange(all.Where(s => s.Answered != null).Select(s => s.AnsweredAt + AnswerShows));
             if (finished != null && !pointerOver) due.Add(finishedAt + FinishedAlertLasts);
+            if (all.Any(s => s.Ended)) due.Add(lookForAppAt);
             return due.Count > 0 ? due.Min() : DateTime.MaxValue;
         }
 
@@ -246,6 +264,9 @@ namespace SessionNotifier
             "SessionStart", "SessionEnd", "UserPromptSubmit", "PermissionRequest", "PostToolUse",
             "PostToolUseFailure", "Notification", "Stop", "StopFailure", "Interrupt"
         };
+
+        /// Why a session ended, if the user ended it or it goes on under another id.
+        static readonly HashSet<string> EndedByUser = new HashSet<string> { "prompt_input_exit", "clear", "resume", "logout", "unload" };
 
         /// Move to another state, unless something newer has already happened.
         bool Change(Session s, State state, DateTime sent, DateTime now)
