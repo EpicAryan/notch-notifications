@@ -5,6 +5,7 @@
 #   scripts/fake-event.sh demo                    the four sessions from the design
 #   scripts/fake-event.sh ask [session] [command] a permission request; prints your answer
 #   scripts/fake-event.sh long | hidden           a long command; one with hidden characters
+#   scripts/fake-event.sh held                    a command that another mod holds, with what it would change
 #   scripts/fake-event.sh question | plan [session]
 #   scripts/fake-event.sh work | finish | fail | interrupt | end [session]
 #   scripts/fake-event.sh many                    twelve sessions
@@ -36,9 +37,9 @@ for name, value in zip(more[::2], more[1::2]): hook[name] = json.loads(value) if
 print(json.dumps(hook))' "$@" | "$HELPER" --client "$client" --place "$place" --start "/pretend/$2"
 }
 
-# ask SESSION TOOL INPUT   Waits for your click and prints what a real hook would have said.
+# ask SESSION TOOL INPUT [NAME VALUE]...   Waits for your click and prints what a real hook would have said.
 ask() {
-  local answer; answer=$(send PermissionRequest "$1" tool_name "$2" tool_input "$3")
+  local answer; answer=$(send PermissionRequest "$1" tool_name "$2" tool_input "$3" "${@:4}")
   case $answer in
     *'"allow"'*) echo "$1: Allow. A real hook would now let it run." ;;
     *'"deny"'*) echo "$1: Reject. A real hook would now refuse it." ;;
@@ -57,6 +58,7 @@ case $what in
   ask) shift; shift || true; ask "$session" Bash "$(command_input "${*:-npm run build}")" ;;
   long) ask "$session" Bash "$(command_input "$(for i in $(seq 1 40); do echo "echo step $i of a long script"; done; echo 'echo the end')")" ;;
   hidden) ask "$session" Bash "$(command_input "$(printf 'echo safe \u202e# txt.exe\u200b && echo hidden\ttab')")" ;;
+  held) ask web-shop Bash "$(command_input 'git clean -d')" notch '{"effect": "Guard: would remove 14 untracked paths", "brief": true}' ;;
   question) ask "$session" AskUserQuestion '{"questions": [{"question": "Should the refund job run every night, or only after a deploy?"}]}' ;;
   plan) ask "$session" ExitPlanMode '{"plan": "# Move refunds to their own table"}' ;;
   work) send UserPromptSubmit "$session" prompt "Carry on" ;;

@@ -101,6 +101,17 @@ namespace SessionNotifier
                 Equal("unclear", FromHook("{\"session_id\":\"a\",\"hook_event_name\":\"PermissionRequest\"}")["kind"]);
             });
 
+            Test("a mod that holds a command can say what it would change, and that it reports nothing else", () =>
+            {
+                Func<string, Dictionary<string, string>> held = notch => FromHook(AskJson("Bash", "{\"command\":\"rm -r old\"}").Replace("{\"session_id\"", "{\"notch\":" + notch + ",\"session_id\""));
+                var m = held("{\"effect\":\"Guard: would delete 3 files\",\"brief\":true}");
+                Equal("Guard: would delete 3 files|yes|rm -r old|permission", m["effect"] + "|" + m["brief"] + "|" + m["text"] + "|" + m["kind"]);
+                string cut = held("{\"effect\":\"" + new string('x', 999) + "\"}")["effect"];
+                True(cut.Length <= 400 && cut.EndsWith("…"), "a cut can be seen");
+                foreach (string odd in new[] { "5", "null", "{}", "{\"effect\":5,\"brief\":\"no\"}", "[true]" })
+                    Equal("|", held(odd)["effect"] + "|" + held(odd)["brief"], odd);
+            });
+
             Test("a finished command matches its own request and no other", () =>
             {
                 string ask = FromHook(AskJson("Bash", "{\"command\":\"make\",\"description\":\"Build\"}"))["match"];

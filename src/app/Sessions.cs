@@ -12,6 +12,7 @@ namespace SessionNotifier
     sealed class Ask
     {
         public string Id, SessionId, Tool, Text, Match;
+        public string Effect;  // what it would change, if whoever holds the command has worked that out
         public AskKind Kind;
         public DateTime Since, SentAt;
         public bool SetAside;  // the user chose Later: no alert, but still waiting
@@ -28,6 +29,7 @@ namespace SessionNotifier
         public DateTime Since, LastEvent, LastChange;
         public State Base = State.Idle;  // what it is doing, apart from any request
         public bool Failed;              // finished because of an error
+        public bool Brief;               // known only from held commands: nothing will say what it does afterwards
         public readonly List<Ask> Asks = new List<Ask>();
 
         public State State { get { return Asks.Count > 0 ? State.NeedsYou : Base; } }
@@ -97,9 +99,10 @@ namespace SessionNotifier
             bool firstSeen = s == null;
             if (firstSeen)
             {
-                s = new Session { Id = id, Since = now, Folder = LastPart(Get(e, "start")) };
+                s = new Session { Id = id, Since = now, Folder = LastPart(Get(e, "start")), Brief = true };
                 all.Add(s);
             }
+            if (Get(e, "brief") == "") s.Brief = false;
             s.LastEvent = now;
             if (Get(e, "title") != "") s.Title = Get(e, "title");
             if (Get(e, "client") != "") s.Client = Get(e, "client");
@@ -141,7 +144,7 @@ namespace SessionNotifier
             var a = Find(askId);
             if (a == null || !a.CanAnswer) return null;
             var s = ById(a.SessionId);
-            s.Asks.Remove(a);
+            Drop(s, a);
             s.Base = State.Working;
             s.Since = now;
             return a;
@@ -152,8 +155,9 @@ namespace SessionNotifier
         {
             var a = Find(askId);
             if (a == null) return;
-            if (ranOutOfTime) a.Kind = AskKind.TimedOut;
-            else ById(a.SessionId).Asks.Remove(a);
+            var s = ById(a.SessionId);
+            if (ranOutOfTime && !s.Brief) a.Kind = AskKind.TimedOut;
+            else Drop(s, a);
         }
 
         /// Fold the alert. Codex shows its own prompt only once the helper ends, so there the request goes back.
@@ -242,7 +246,7 @@ namespace SessionNotifier
             if (id == "" || Find(id) != null) return null;
             var a = new Ask
             {
-                Id = id, SessionId = s.Id, Tool = Get(e, "tool"), Text = Get(e, "text"), Match = Get(e, "match"),
+                Id = id, SessionId = s.Id, Tool = Get(e, "tool"), Text = Get(e, "text"), Match = Get(e, "match"), Effect = Get(e, "effect"),
                 Kind = kind == "permission" ? AskKind.Permission : kind == "question" ? AskKind.Question
                      : kind == "plan" ? AskKind.Plan : AskKind.TimedOut,  // unknown kinds are answered in Claude
                 Since = now, SentAt = sent
@@ -254,6 +258,12 @@ namespace SessionNotifier
                 s.Base = State.Working;
             }
             return a;
+        }
+
+        void Drop(Session s, Ask a)
+        {
+            s.Asks.Remove(a);
+            if (s.Brief && s.Asks.Count == 0) Remove(s);
         }
 
         void Settle(Session s, Func<Ask, bool> which)

@@ -70,6 +70,12 @@ namespace SessionNotifier
             s.Later("1");
             Save(folder, "39-hidden-characters", s, Mode.Alert, Edge.Top);
 
+            s = DesignSessions(false);
+            var held = AskFrom("web-shop", "9", "rm -rf build"); held["effect"] = "Guard: would delete 214 files (about 3.1 MB)";
+            s.Event(held, At(11 * 60));
+            Save(folder, "48-held", s, Mode.Alert, Edge.Top);
+            Save(folder, "49-held-in-list", s, Mode.List, Edge.Top);
+
             s = new Sessions();
             s.Event(Msg("UserPromptSubmit", "1", "start", "/x/shop", "place", "desktop app", "prompt", "Fix the cart total when a coupon is used"), At(0));
             s.Event(Msg("UserPromptSubmit", "2", "start", "/y/shop", "place", "terminal", "prompt", "Add gift cards"), At(1));

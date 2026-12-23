@@ -201,7 +201,7 @@ namespace SessionNotifier
                 Write(p, seen ? "You have seen the whole command" : "Scroll to the end to turn on Allow", small, Faint, S(16), y + S(6), S(15));
                 y += S(21);
             }
-            y += S(10);
+            y = Effect(p, v.Ask, S(16), y, S(Inner)) + S(10);
             Answers(p, v, v.Ask, S(16), y, S(Inner), seen);
             y += S(36 + 6);
             Link(p, v, "open", s.Id, "Open session", S(16), y);
@@ -227,7 +227,7 @@ namespace SessionNotifier
             }
             else
             {
-                y = Paragraph(p, v.Ask.Text, y, 4);
+                y = Paragraph(p, v.Ask.Text, S(16), y, S(Inner), 4);
                 Write(p, Cut(Words.Where(s), small, S(Inner)), small, Faint, S(16), y + S(3), S(15));
                 y += S(18);
             }
@@ -238,7 +238,7 @@ namespace SessionNotifier
         {
             var p = new Picture();
             var s = Subject(v);
-            int y = string.IsNullOrEmpty(s.Summary) ? S(2) : Paragraph(p, s.Summary, S(2), 1);
+            int y = string.IsNullOrEmpty(s.Summary) ? S(2) : Paragraph(p, s.Summary, S(16), S(2), S(Inner), 1);
             Write(p, Cut(Words.Where(s), small, S(Inner)), small, Faint, S(16), y + S(3), S(15));
             return Choice(p, v, y + S(18 + 12), s.Id, "dismiss", s.Id, "Dismiss");
         }
@@ -258,12 +258,18 @@ namespace SessionNotifier
         }
 
         /// Ordinary words, cut after a number of lines. Never used for commands.
-        int Paragraph(Picture p, string words, int y, int most)
+        int Paragraph(Picture p, string words, int x, int y, int width, int most)
         {
-            var lines = TextLayout.Wrap(Safe(words).Replace('\n', ' '), S(Inner), 0, e => ElementWidth(e, text));
+            var lines = TextLayout.Wrap(Safe(words).Replace('\n', ' '), width, 0, e => ElementWidth(e, text));
             for (int i = 0; i < lines.Count && i < most; i++, y += S(19))
-                Write(p, i == most - 1 && lines.Count > most ? Cut(lines[i].Text + lines[i + 1].Text, text, S(Inner)) : lines[i].Text, text, Ink, S(16), y, S(19));
+                Write(p, i == most - 1 && lines.Count > most ? Cut(lines[i].Text + lines[i + 1].Text, text, width) : lines[i].Text, text, Ink, x, y, S(19));
             return y;
+        }
+
+        /// What the command would change, if that is known.
+        int Effect(Picture p, Ask a, int x, int y, int width)
+        {
+            return string.IsNullOrEmpty(a.Effect) ? y : Paragraph(p, a.Effect, x, y + S(8), width, 3);
         }
 
         Picture Choice(Picture p, View v, int y, string sessionId, string action, string id, string label)
@@ -324,7 +330,7 @@ namespace SessionNotifier
                 Write(p, "Click the name to read all " + lines.Count + " lines", small, Faint, x, y + S(4), S(15));
                 y += S(19);
             }
-            y += S(8);
+            y = Effect(p, a, x, y, w) + S(8);
             bool inView = top >= from && y + S(36) <= to;  // never allow a command that is scrolled out of sight
             Answers(p, v, a, x, y, w, whole && inView);
             return y + S(36 + 10);

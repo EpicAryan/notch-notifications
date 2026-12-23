@@ -122,6 +122,24 @@ namespace SessionNotifier
                 True(!words("Bash", "ls", true, Mode.Alert).Contains("The first"), "all of it is showing");
             });
 
+            Test("what a command would change is shown under it, and takes nothing away from the command", () =>
+            {
+                const string effect = "Guard: would delete 214 files (about 3.1 MB)";
+                foreach (Mode mode in new[] { Mode.Alert, Mode.List })
+                    foreach (string command in new[] { "rm -r old", LongCommand(40) })
+                    {
+                        var plain = new Sessions(); plain.Event(AskFrom("a", "1", command), At(0));
+                        var held = new Sessions(); var m = AskFrom("a", "1", command); m["effect"] = effect; held.Event(m, At(0));
+                        Picture without = painter.Lay(Look(plain, mode)), with = painter.Lay(Look(held, mode));
+                        True(string.Join(" ", with.Words).Contains(effect), "in the " + mode + ": " + string.Join("|", with.Words));
+                        True(with.Size.Height > without.Size.Height, "it has room of its own");
+                        Equal(without.TextMax, with.TextMax); Equal(Actions(without), Actions(with));
+                    }
+                var s = new Sessions(); var huge = AskFrom("a", "1", "ls"); huge["effect"] = string.Join(" ", Enumerable.Repeat("many-paths", 90)); s.Event(huge, At(0));
+                var p = painter.Lay(Look(s, Mode.Alert));
+                True(p.Words.Any(w => w.EndsWith("…")) && p.Size.Height < 280, "a long one is cut where it can be seen: " + p.Size);
+            });
+
             Test("a command too long for its row cannot be allowed there, even after reading it", () =>
             {
                 var s = new Sessions();

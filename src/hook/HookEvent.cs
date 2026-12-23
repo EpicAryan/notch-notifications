@@ -63,6 +63,13 @@ namespace SessionNotifier
             m["tool"] = tool;
             m["text"] = tooLong ? Short(text) + "\n(too long to show here)" : text;
             m["match"] = Match(hook);
+
+            // Not from Claude: a mod that holds a command adds this to say what the command
+            // would change, and that nothing else will be heard from the session ("brief").
+            var notch = hook.TryGetValue("notch", out value) ? value as Dictionary<string, object> : null;
+            string effect = notch == null ? "" : Text(notch, "effect").Trim();
+            m["effect"] = effect.Length <= 300 ? effect : effect.Substring(0, char.IsHighSurrogate(effect[298]) ? 298 : 299) + "…";
+            m["brief"] = notch != null && notch.TryGetValue("brief", out value) && value is bool && (bool)value ? "yes" : "";
         }
 
         /// The full command, or the file or address a tool affects, or else the tool's name and everything it was given.

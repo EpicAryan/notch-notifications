@@ -262,6 +262,32 @@ namespace SessionNotifier
                 Equal("1", string.Join(" ", ended));
             });
 
+            Test("a session known only from held commands leaves once none of them waits", () =>
+            {
+                Func<string, Dictionary<string, string>> held = id => { var m = AskMsg(id, "a", "rm -r old"); m["brief"] = "yes"; return m; };
+                foreach (string end in new[] { "answered", "stopped", "out of time" })
+                {
+                    var s = new Sessions();
+                    s.Event(held("1"), At(0)); s.Event(held("2"), At(1));
+                    Action<string> settle = id => { if (end == "answered") s.Answered(id, At(2)); else s.HelperGone(id, end == "out of time"); };
+                    settle("1"); Equal(1, s.Count, end + ", one still waits");
+                    settle("2"); Equal(0, s.Count, end);
+                }
+            });
+
+            Test("a session that also reports by itself stays after a held command", () =>
+            {
+                foreach (bool before in new[] { true, false })
+                {
+                    var s = new Sessions();
+                    var m = AskMsg("1", "a", "rm -r old"); m["brief"] = "yes";
+                    if (before) s.Event(Msg("UserPromptSubmit", "a"), At(0));
+                    s.Event(m, At(1));
+                    if (!before) s.Event(Msg("Notification", "a"), At(2));
+                    s.Answered("1", At(3)); Equal(1, s.Count); Equal(State.Working, s.ById("a").State);
+                }
+            });
+
             Test("an event from before the last change does not bring the old state back", () =>
             {
                 var s = new Sessions();
