@@ -18,6 +18,7 @@ namespace SessionNotifier
         public bool SetAside;  // the user chose Later: no alert, but still waiting
         public bool Chosen;    // the user clicked its row: its alert comes before all others
         public bool EndSeen;   // the end of its text has been on screen, so Allow may be on
+        public bool Side;      // a subagent asks, while its parent works or has already finished
         public bool? Allowed;  // what the user clicked here, null until then
 
         /// Only a permission request whose helper is still listening can be answered here.
@@ -126,7 +127,8 @@ namespace SessionNotifier
             if (Get(e, "title") != "") s.Title = Get(e, "title");
             if (Get(e, "client") != "") s.Client = Get(e, "client");
             if (Get(e, "place") != "") s.Place = Get(e, "place");
-            if (name == "SessionStart") s.AppId = s.Pane = s.Distro = null;  // it may go on somewhere else
+            // It may go on somewhere else. Codex does not say so, but each of its messages says anew where it is.
+            if (name == "SessionStart" || Get(e, "client") == "Codex") s.AppId = s.Pane = s.Distro = null;
             if (Get(e, "app") != "") s.AppId = Get(e, "app");
             if (Get(e, "pane") != "") s.Pane = Get(e, "pane");
             if (Get(e, "distro") != "") s.Distro = Get(e, "distro");
@@ -173,7 +175,9 @@ namespace SessionNotifier
             s.Asks.Remove(a);
             a.Allowed = allow;
             s.Answered = a;
-            s.AnsweredAt = s.Since = now;
+            s.AnsweredAt = now;
+            if (a.Side) return a;  // its parent goes on with whatever it did
+            s.Since = now;
             s.Base = State.Working;
             return a;
         }
@@ -277,7 +281,7 @@ namespace SessionNotifier
         {
             if (sent < s.LastChange) return false;
             s.LastChange = sent;
-            Settle(s, a => a.SentAt <= sent);
+            Settle(s, a => a.SentAt <= sent && !(a.Side && state == State.Finished));  // a subagent can still wait then
             s.Base = state;
             s.Since = now;
             if (finished == s) finished = null;
@@ -293,10 +297,10 @@ namespace SessionNotifier
                 Id = id, SessionId = s.Id, Tool = Get(e, "tool"), Text = Get(e, "text"), Match = Get(e, "match"), Effect = Get(e, "effect"),
                 Kind = kind == "permission" ? AskKind.Permission : kind == "question" ? AskKind.Question
                      : kind == "plan" ? AskKind.Plan : AskKind.TimedOut,  // unknown kinds are answered in Claude
-                Since = now, SentAt = sent
+                Since = now, SentAt = sent, Side = Get(e, "agent") != ""
             };
             s.Asks.Add(a);
-            if (sent >= s.LastChange)
+            if (sent >= s.LastChange && !a.Side)
             {
                 s.LastChange = sent;
                 s.Base = State.Working;

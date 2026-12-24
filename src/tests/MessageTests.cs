@@ -148,6 +148,8 @@ namespace SessionNotifier
                 foreach (string bad in new[] { "", "not json", "[]", "null", "{}", "{\"hook_event_name\":\"Stop\"}", "{\"session_id\":\"a\"}", "{\"session_id\":5,\"hook_event_name\":\"Stop\"}" })
                     Equal(null, FromHook(bad), bad);
             });
+
+            CodexTests();
         }
     }
 }

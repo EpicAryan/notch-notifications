@@ -27,7 +27,8 @@ namespace SessionNotifier
         {
             string json = ReadInput();
             if (json == null) return;
-            var message = HookEvent.From(json, Option(args, "--client"), Option(args, "--place"), Option(args, "--start"), DateTime.UtcNow);
+            var began = HookEvent.Began(Option(args, "--time"), DateTime.UtcNow);
+            var message = HookEvent.From(json, Option(args, "--client"), Option(args, "--place"), Option(args, "--start"), began, Option(args, "--pane"), Option(args, "--distro"));
             if (message == null) return;
 
             string name = Option(args, "--pipe");
@@ -43,6 +44,7 @@ namespace SessionNotifier
 
                 int seconds;
                 if (!int.TryParse(Option(args, "--wait"), out seconds)) seconds = 540;  // less than the 10 minutes a hook gets
+                if (message["client"] == "Codex" && message["kind"] != "permission") seconds = 0;  // Codex itself asks only once this has ended
                 var answer = new byte[1];
                 var reading = pipe.ReadAsync(answer, 0, 1);
                 if (!reading.Wait(TimeSpan.FromSeconds(seconds)))

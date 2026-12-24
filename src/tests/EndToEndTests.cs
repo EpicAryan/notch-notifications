@@ -230,6 +230,8 @@ namespace SessionNotifier
                 }
             });
 
+            CodexHelperTests();
+
             RemoveHelper();
         }
     }
