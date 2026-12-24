@@ -11,7 +11,7 @@ namespace SessionNotifier
     sealed class NotchWindow : LayeredWindow
     {
         const int WM_SETTINGCHANGE = 0x1A, WM_SETCURSOR = 0x20, WM_DISPLAYCHANGE = 0x7E, WM_MOUSEMOVE = 0x200, WM_LBUTTONDOWN = 0x201,
-            WM_LBUTTONUP = 0x202, WM_MOUSEWHEEL = 0x20A, WM_CAPTURECHANGED = 0x215, WM_MOUSELEAVE = 0x2A3, WM_DPICHANGED = 0x2E0;
+            WM_LBUTTONUP = 0x202, WM_RBUTTONDOWN = 0x204, WM_RBUTTONUP = 0x205, WM_MOUSEWHEEL = 0x20A, WM_CAPTURECHANGED = 0x215, WM_MOUSELEAVE = 0x2A3, WM_DPICHANGED = 0x2E0;
         const double OpeningLasts = 150;  // milliseconds
 
         readonly Notch notch;
@@ -124,6 +124,7 @@ namespace SessionNotifier
         {
             Point p = Corner + new Size((short)(long)m.LParam, (short)((long)m.LParam >> 16));  // for the mouse messages
             int wheel = (short)((long)m.WParam >> 16);
+            bool left = m.Msg == WM_LBUTTONDOWN || m.Msg == WM_LBUTTONUP;
             switch (m.Msg)
             {
                 case WM_MOUSEMOVE:
@@ -131,12 +132,14 @@ namespace SessionNotifier
                     Do(now => notch.PointerMove(p, now));
                     return;
                 case WM_LBUTTONDOWN:
+                case WM_RBUTTONDOWN:
                     SetCapture(Handle);
                     int late = Math.Max(0, unchecked(Environment.TickCount - GetMessageTime()));  // if Windows was slow
-                    Do(now => { notch.PointerMove(p, now); notch.PointerDown(now.AddMilliseconds(-late)); });
+                    Do(now => { notch.PointerMove(p, now); notch.PointerDown(now.AddMilliseconds(-late), left); });
                     return;
                 case WM_LBUTTONUP:
-                    Do(now => { notch.PointerMove(p, now); notch.PointerUp(now); });
+                case WM_RBUTTONUP:
+                    Do(now => { notch.PointerMove(p, now); notch.PointerUp(now, left); });
                     ReleaseCapture();
                     return;
                 case WM_CAPTURECHANGED:

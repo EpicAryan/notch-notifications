@@ -100,6 +100,33 @@ namespace SessionNotifier
                 v.TextScroll = 0; v.Ask.EndSeen = true; Equal("reject:1 allow:1", Actions(painter.Lay(v)));
             });
 
+            Test("the scroll bar shows which part is showing, is easy to grab, and is only there when it is needed", () =>
+            {
+                foreach (float scale in new[] { 1, 1.25f, 1.5f, 2 })
+                    using (var p = new Painter(scale))
+                        foreach (int lines in new[] { 12, 13, 40, 3000 })
+                        {
+                            var s = new Sessions(); s.Event(AskFrom("a", "1", LongCommand(lines)), At(0));
+                            var v = Look(s, Mode.Alert); string which = lines + " lines at " + scale;
+                            var first = p.Lay(v); v.TextScroll = int.MaxValue; var last = p.Lay(v);
+                            if (lines == 12) { Equal(Rectangle.Empty, first.Thumb, which); True(!first.Hits.Any(h => h.Action == "bar"), which); continue; }
+                            Rectangle bar = first.Hits.Single(h => h.Action == "bar").Area, text = first.Hits.Single(h => h.Action == "text").Area;
+                            Equal(first.Track, last.Track, which); Equal(first.Track.Top, first.Thumb.Top, which + ", at the start"); Equal(first.Track.Bottom, last.Thumb.Bottom, which + ", at the end");
+                            True(first.Thumb.Height >= (int)(32 * scale) && first.Thumb.Height < first.Track.Height, which + ": the thumb is " + first.Thumb.Size);
+                            True(bar.Contains(first.Track) && bar.Width >= (int)(24 * scale) && bar.Top == text.Top && bar.Bottom == text.Bottom, which + ": it can be grabbed in " + bar);
+                        }
+            });
+
+            Test("a long command never runs into the mark at the end of a line, nor that into the scroll bar", () =>
+            {
+                var s = new Sessions(); s.Event(AskFrom("a", "1", new string('W', 2000)), At(0));
+                var p = painter.Lay(Look(s, Mode.Alert)); var box = p.Hits.Single(h => h.Action == "text").Area;
+                using (var image = painter.Render(p, Edge.Top))
+                    for (int y = box.Top + 10; y < box.Bottom - 10; y++)
+                        foreach (int fromRight in new[] { 25, 12, 11 })  // just before the mark, and between the mark and the bar
+                            Equal(Color.FromArgb(0x24, 0x28, 0x2C), image.GetPixel(box.Right - fromRight + painter.Margin, y + painter.Margin), fromRight + " px from the right, at " + y);
+            });
+
             Test("a command with hidden characters never looks like the same command without them", () =>
             {
                 Func<string, Mode, string> look = (command, mode) =>

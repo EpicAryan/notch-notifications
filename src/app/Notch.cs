@@ -47,6 +47,7 @@ namespace SessionNotifier
         string hover = "", reading = "";  // the area under the pointer, and the request whose text is scrolled
         string answered = "";             // the request that was answered in its alert: the alert says so for a moment
         double textScroll, listScroll;
+        int grab;                         // how far below its top the scroll bar's thumb is held
         List<string> order = new List<string>();
 
         /// Allow and Reject buttons: where each one is, and since when it has been on the screen there.
@@ -104,6 +105,7 @@ namespace SessionNotifier
                 dragged = Place.Near(p, monitors);
                 Update(now);
             }
+            else if (Scrolling) FollowPointer(now);
             else if (over != Body.Contains(p) || KeyAt(p) != hover) Update(now);
         }
 
@@ -113,17 +115,37 @@ namespace SessionNotifier
             Update(now);
         }
 
-        /// "now" is the moment the button was pressed, even if Windows reports it late.
-        public void PointerDown(DateTime now)
+        /// "now" is the moment the button was pressed, even if Windows reports it late. The right button only works on the scroll bar.
+        public void PointerDown(DateTime now, bool left = true)
         {
-            pressed = over ? HitAt(pointer) : null;
+            var hit = over ? HitAt(pointer) : null;
+            if (!left && (hit == null || hit.Action != "bar")) return;
+            pressed = hit;
             pressedAt = pointer;
             pressedTime = now;
             openAt = Never;
+            if (!Scrolling) return;
+            int inThumb = pointer.Y - Body.Y - Picture.Thumb.Y;
+            grab = inThumb >= 0 && inThumb < Picture.Thumb.Height ? inThumb : Picture.Thumb.Height / 2;  // beside it, it jumps to the pointer
+            FollowPointer(now);
         }
 
-        public void PointerUp(DateTime now)
+        bool Scrolling { get { return pressed != null && pressed.Action == "bar"; } }
+
+        /// Scroll to where the scroll bar is held. If another request has taken the place of that one, it has to be read from its own start.
+        void FollowPointer(DateTime now)
         {
+            if (pressed.Id == reading && Picture.TextMax > 0)
+            {
+                double way = Picture.Track.Height - Picture.Thumb.Height;
+                textScroll = Math.Max(0, Math.Min(1, (pointer.Y - Body.Y - Picture.Track.Y - grab) / way)) * Picture.TextMax;
+            }
+            Update(now);
+        }
+
+        public void PointerUp(DateTime now, bool left = true)
+        {
+            if (!left && !Scrolling) return;
             var hit = pressed;
             pressed = null;
             if (dragged != null)
@@ -273,7 +295,7 @@ namespace SessionNotifier
             listScroll = Math.Min(listScroll, Picture.ListMax);
             if (ask != null && Visible && (int)textScroll == Picture.TextMax) ask.EndSeen = true;
 
-            string key = over ? KeyAt(pointer) : "";
+            string key = Scrolling ? pressed.Key : over ? KeyAt(pointer) : "";
             if (key != hover)
             {
                 view.Hover = hover = key;

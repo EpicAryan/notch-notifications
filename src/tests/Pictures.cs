@@ -50,6 +50,8 @@ namespace SessionNotifier
             s.Event(AskFrom("payments-api", "2", script), At(11 * 60));
             Save(folder, "30-long-start", s, Mode.Alert, Edge.Top);
             Save(folder, "31-long-end", s, Mode.Alert, Edge.Top, v => v.TextScroll = 100000);
+            Save(folder, "54-long-bar-held", s, Mode.Alert, Edge.Top, v => { v.TextScroll = 80; v.Hover = "bar:2"; });
+            Save(folder, "55-long-bottom", s, Mode.Alert, Edge.Bottom);
             Save(folder, "32-long-in-list", s, Mode.List, Edge.Top);
 
             s = DesignSessions(false);

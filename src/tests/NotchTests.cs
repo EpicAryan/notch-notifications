@@ -49,8 +49,8 @@ namespace SessionNotifier
             public Desk Ask(string id, string session = "a", string command = "ls") { return Got(AskMsg(id, session, command)); }
             public Desk Move(int x, int y) { Notch.PointerMove(new Point(x, y), At(Now)); return Painted(); }
             public Desk Leave() { Notch.PointerLeave(At(Now)); return Painted(); }
-            public Desk Press() { Notch.PointerDown(At(Now)); return Painted(); }
-            public Desk Release() { Notch.PointerUp(At(Now)); return Painted(); }
+            public Desk Press(bool left = true) { Notch.PointerDown(At(Now), left); return Painted(); }
+            public Desk Release(bool left = true) { Notch.PointerUp(At(Now), left); return Painted(); }
             public Desk Wheel(int delta) { Notch.Wheel(delta, At(Now)); return Painted(); }
             public Desk Over() { var b = Notch.Body; return Move(b.X + b.Width / 2, b.Y + 10); }
             public Desk To(string key)
@@ -60,6 +60,10 @@ namespace SessionNotifier
                 return Move(Notch.Body.X + hit.Area.X + hit.Area.Width / 2, Notch.Body.Y + hit.Area.Y + hit.Area.Height / 2);
             }
             public Desk Click(string key) { return To(key).Press().Release(); }
+            public Rectangle Track { get { return OnScreen(Notch.Picture.Track); } }
+            public Rectangle Thumb { get { return OnScreen(Notch.Picture.Thumb); } }
+            Rectangle OnScreen(Rectangle a) { return new Rectangle(Notch.Body.Location + (Size)a.Location, a.Size); }
+            public Desk ToThumb() { return Move(Thumb.X + Thumb.Width / 2, Thumb.Y + Thumb.Height / 2); }
             public bool Says(string words) { return Notch.Picture.Words.Contains(words); }
             public bool Has(string key) { return Notch.Picture.Hits.Any(h => h.Key == key); }
             public string All { get { return string.Join(", ", Did); } }
@@ -345,6 +349,66 @@ namespace SessionNotifier
             Test("a click on a long command scrolls one page, for a mouse without a wheel", () =>
             {
                 var d = new Desk().Ask("1", "a", LongCommand(20)).Wait(2).Click("text:1"); True(d.Has("allow:1"), "20 lines are two pages");
+            });
+
+            Test("the scroll bar of a long command can be dragged, and at the end Allow turns on", () =>
+            {
+                var d = new Desk().Ask("1", "a", LongCommand(200)).Wait(2).ToThumb();
+                Rectangle body = d.Notch.Body, bar = d.Track, thumb = d.Thumb; int x = thumb.X + thumb.Width / 2, y = thumb.Y + thumb.Height / 2;
+                d.Press().Move(x, y + 50); Equal(thumb.Y + 50, d.Thumb.Y, "it follows the pointer"); Equal(false, d.Has("allow:1"), "Allow on the way");
+                d.Move(x - 900, y + 900); Equal(bar.Bottom, d.Thumb.Bottom, "the end, with the pointer far outside"); Equal(true, d.Has("allow:1"), "Allow at the end");
+                d.Move(x, y).Release(); Equal(thumb.Y, d.Thumb.Y, "back at the start"); Equal(true, d.Has("allow:1"), "Allow once the end was seen");
+                d.Move(x, y + 90); Equal(thumb.Y, d.Thumb.Y, "after letting go"); Equal(body, d.Notch.Body, "the notch itself");
+                d.Wait(1).Click("allow:1"); Equal("allow 1", d.All);
+            });
+
+            Test("the scroll bar is brighter while it is held, wherever the pointer is", () =>
+            {
+                var d = new Desk().Ask("1", "a", LongCommand(200)).Wait(2);
+                Func<byte> brightness = () =>
+                {
+                    using (var image = painter.Render(d.Notch.Picture, d.Notch.Edge))
+                        return image.GetPixel(painter.Margin + d.Notch.Picture.Thumb.X + 3, painter.Margin + d.Notch.Picture.Thumb.Y + 16).R;
+                };
+                Equal((byte)0x6D, brightness(), "at first"); d.ToThumb(); Equal((byte)0xA9, brightness(), "under the pointer");
+                d.Press().Move(d.Thumb.X - 700, d.Thumb.Y + 90); Equal((byte)0xA9, brightness(), "held, with the pointer elsewhere"); d.Release(); Equal((byte)0x6D, brightness(), "after letting go");
+            });
+
+            Test("a press beside the thumb brings it there at once, so one click reaches the end", () =>
+            {
+                var d = new Desk().Ask("1", "a", LongCommand(200)).Wait(2); var bar = d.Track; int middle = bar.Y + bar.Height / 2;
+                d.Move(bar.X + 3, middle).Press(); True(Math.Abs(d.Thumb.Y + d.Thumb.Height / 2 - middle) <= 1, "in the middle: " + d.Thumb);
+                d.Move(bar.X + 3, middle + 30); True(Math.Abs(d.Thumb.Y + d.Thumb.Height / 2 - middle - 30) <= 1, "and it can be dragged on: " + d.Thumb);
+                d.Release(); Equal(false, d.Has("allow:1"));
+                d.Move(bar.X + 3, bar.Bottom + 2).Press().Release(); Equal(true, d.Has("allow:1"), "one click at the very bottom of the box"); Equal("", d.All);
+            });
+
+            Test("letting go of the scroll bar over a button does not press the button", () =>
+            {
+                foreach (string button in new[] { "reject:1", "allow:1" })
+                {
+                    var d = new Desk().Ask("1", "a", LongCommand(200)).Wait(2).ToThumb().Press(); var bar = d.Track;
+                    d.Move(bar.X, bar.Bottom + 5).Wait(1).To(button).Release(); Equal("", d.All, button);
+                }
+            });
+
+            Test("a scroll bar that is held does not scroll the request that comes next", () =>
+            {
+                var d = new Desk().Ask("1", "a", LongCommand(200)).Ask("2", "b", LongCommand(200)).Wait(2).ToThumb(); var thumb = d.Thumb;
+                d.Press().Move(thumb.X + 5, thumb.Y + 60).Got(Msg("Interrupt", "a"));  // answered in Claude in the meantime
+                d.Move(thumb.X + 5, thumb.Y + 900); Equal(thumb.Y, d.Thumb.Y, "the start of the next one"); Equal(false, d.Has("allow:2"), "Allow");
+                d.Release(); Equal(false, d.Has("allow:2"), "Allow after letting go"); Equal("", d.All);
+            });
+
+            Test("the right mouse button drags the scroll bar too, and does nothing anywhere else", () =>
+            {
+                var d = new Desk().Ask("1", "a", LongCommand(200)).Wait(2).ToThumb(); var thumb = d.Thumb; var body = d.Notch.Body;
+                d.Press(false).Move(thumb.X + 5, thumb.Y + 900).Release(false); Equal(true, d.Has("allow:1"), "Allow at the end");
+                int end = d.Thumb.Y; d.Move(thumb.X + 5, thumb.Y); Equal(end, d.Thumb.Y, "after letting go");
+                foreach (string key in new[] { "allow:1", "reject:1", "later:1", "open:a", "text:1" }) d.Wait(1).To(key).Press(false).Release(false);
+                d.To("head:").Press(false).Move(700, 500).Release(false); Equal("", d.All); Equal(body, d.Notch.Body, "the notch itself"); Equal(true, d.Has("allow:1"), "the alert");
+                d.To("allow:1").Press().Press(false).Release(false); Equal("", d.All, "while the left button is down"); d.Release(); Equal("allow 1", d.All, "the left button itself");
+                Equal(Mode.List, new Desk().Got(Msg("UserPromptSubmit", "a")).Over().Press(false).Release(false).Wait(1).Notch.Mode, "the list still opens under the pointer");
             });
 
             Test("a request brings a hidden notch back", () =>

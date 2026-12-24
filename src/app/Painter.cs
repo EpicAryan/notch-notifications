@@ -42,13 +42,14 @@ namespace SessionNotifier
         public readonly List<Hit> Hits = new List<Hit>();
         public readonly List<Action<Graphics>> Strokes = new List<Action<Graphics>>();
         public readonly List<string> Words = new List<string>();  // all it says, apart from commands
-        public int TextMax, ListMax;  // how far the command and the list can scroll
+        public int TextMax, ListMax;     // how far the command and the list can scroll
+        public Rectangle Track, Thumb;  // the scroll bar beside a long command
     }
 
     /// Lays out and paints every state. All sizes are for 100% scaling.
     sealed class Painter : IDisposable
     {
-        const int Wide = 344, Inner = 312, AlertLines = 12, RowLines = 4, MostMarks = 6;
+        const int Wide = 344, Inner = 312, AlertLines = 12, RowLines = 4, MostMarks = 6, BarRoom = 10;
 
         static readonly Color Surface = Hex(0x101214), Box = Hex(0x24282C), BoxHover = Hex(0x30353A), RowHover = Hex(0x1E2226),
             Ink = Hex(0xF3F4F5), Faint = Hex(0xA9AFB5), Orange = Hex(0xFF9F45), OrangeInk = Hex(0xFFB066), Blue = Hex(0x6CB2FF), Grey = Hex(0x6D747A);
@@ -58,7 +59,7 @@ namespace SessionNotifier
         readonly StringFormat format = new StringFormat(StringFormat.GenericTypographic);
         readonly Graphics ruler = Graphics.FromImage(new Bitmap(1, 1));
         readonly Dictionary<Font, Dictionary<string, float>> widths = new Dictionary<Font, Dictionary<string, float>>();
-        readonly ConditionalWeakTable<Ask, List<Line>> alertLines = new ConditionalWeakTable<Ask, List<Line>>(), rowLines = new ConditionalWeakTable<Ask, List<Line>>();
+        readonly ConditionalWeakTable<Ask, List<Line>> alertLines = new ConditionalWeakTable<Ask, List<Line>>(), longLines = new ConditionalWeakTable<Ask, List<Line>>(), rowLines = new ConditionalWeakTable<Ask, List<Line>>();
 
         public Painter(float scale)
         {
@@ -190,14 +191,17 @@ namespace SessionNotifier
             var s = Subject(v);
             int y = What(p, v, S(2));
             var lines = Lines(alertLines, v.Ask, Inner);
+            if (lines.Count > AlertLines) lines = Lines(longLines, v.Ask, Inner - BarRoom);  // beside the scroll bar
             whole.TextMax = Math.Max(0, lines.Count - AlertLines) * S(19);
             int scroll = Math.Max(0, Math.Min(v.TextScroll, whole.TextMax));
             bool seen = scroll == whole.TextMax || v.Ask.EndSeen;
 
-            y += CodeBox(p, lines, S(16), y, S(Inner), AlertLines, scroll);
+            var box = new Rectangle(S(16), y, S(Inner), CodeBox(p, lines, S(16), y, S(Inner), AlertLines, scroll));
+            y = box.Bottom;
             if (whole.TextMax > 0)
             {
-                p.Hits.Add(new Hit { Action = "text", Id = v.Ask.Id, Area = new Rectangle(S(16), y - S(AlertLines * 19 + 16), S(Inner), S(AlertLines * 19 + 16)) });
+                ScrollBar(p, v, box, lines.Count, (double)scroll / whole.TextMax);
+                p.Hits.Add(new Hit { Action = "text", Id = v.Ask.Id, Area = box });
                 if (v.Ask.Allowed == null) Write(p, seen ? "You have seen the whole command" : "Scroll to the end to turn on Allow", small, Faint, S(16), y + S(6), S(15));
                 y += S(21);
             }
@@ -382,21 +386,29 @@ namespace SessionNotifier
         int CodeBox(Picture p, List<Line> lines, int x, int y, int w, int most, int scroll)
         {
             int line = S(19), shown = Math.Min(lines.Count, most), height = shown * line + S(16);
+            int right = x + w - S(14) - (most == AlertLines && lines.Count > most ? S(BarRoom) : 0);
             Fill(p, new Rectangle(x, y, w, height), 7, Box);
             p.Strokes.Add(g =>
             {
                 var state = g.Save();
                 g.SetClip(new Rectangle(x, y + S(8), w, shown * line), CombineMode.Intersect);
                 for (int i = scroll / line; i < lines.Count && i * line - scroll < shown * line; i++)
-                    CodeLine(g, lines[i], x + S(10), y + S(8) + i * line - scroll, x + w - S(14));
+                    CodeLine(g, lines[i], x + S(10), y + S(8) + i * line - scroll, right);
                 g.Restore(state);
             });
-            if (most == AlertLines && lines.Count > most)
-            {
-                float track = height - S(8), thumb = Math.Max(S(16), track * most / lines.Count);
-                Fill(p, new RectangleF(x + w - S(5), y + S(4) + (track - thumb) * scroll / ((lines.Count - most) * line), S(3), thumb), 1.5f, Grey);
-            }
             return height;
+        }
+
+        /// The scroll bar of a long command. "at" is 0 at the start and 1 at the end. It can be grabbed in a strip much wider than itself.
+        void ScrollBar(Picture p, View v, Rectangle box, int lines, double at)
+        {
+            var grab = new Hit { Action = "bar", Id = v.Ask.Id, Area = new Rectangle(box.Right - S(18), box.Y, S(28), box.Height) };
+            p.Track = p.Thumb = new Rectangle(box.Right - S(10), box.Y + S(4), S(6), box.Height - S(8));
+            p.Thumb.Height = Math.Max(S(32), p.Track.Height * AlertLines / lines);
+            p.Thumb.Y += (int)Math.Round((p.Track.Height - p.Thumb.Height) * at);
+            Fill(p, p.Track, 3, Surface);
+            Fill(p, p.Thumb, 3, v.Hover == grab.Key ? Faint : Grey);
+            p.Hits.Add(grab);  // before the text, because it lies on it
         }
 
         /// Characters are placed one by one where they were measured, so nothing can be reordered or run out of the box.
@@ -470,6 +482,11 @@ namespace SessionNotifier
                 g.Restore(state);
             });
             whole.Words.AddRange(part.Words);
+            if (!part.Thumb.IsEmpty)
+            {
+                whole.Track = part.Track; whole.Track.Offset(0, y - scroll);
+                whole.Thumb = part.Thumb; whole.Thumb.Offset(0, y - scroll);
+            }
             foreach (var h in part.Hits)
             {
                 var area = h.Area;

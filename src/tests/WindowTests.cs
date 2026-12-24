@@ -13,7 +13,7 @@ namespace SessionNotifier
     /// They send mouse messages to it, so they never move the real pointer.
     static partial class Tests
     {
-        const int WM_MOUSEMOVE = 0x200, WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202, WM_MOUSEWHEEL = 0x20A, WM_MOUSELEAVE = 0x2A3, WM_MOUSEACTIVATE = 0x21, MA_NOACTIVATE = 3, GWL_EXSTYLE = -20;
+        const int WM_MOUSEMOVE = 0x200, WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202, WM_RBUTTONDOWN = 0x204, WM_RBUTTONUP = 0x205, WM_MOUSEWHEEL = 0x20A, WM_MOUSELEAVE = 0x2A3, WM_MOUSEACTIVATE = 0x21, MA_NOACTIVATE = 3, GWL_EXSTYLE = -20;
 
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr window, int index);
@@ -184,6 +184,34 @@ namespace SessionNotifier
                     True(first != stage.Notch.Picture.Hits.First(h => h.Action == "row").Id, "it scrolls");
                     PostMessage(stage.Window.Handle, WM_MOUSELEAVE, IntPtr.Zero, IntPtr.Zero);
                     True(Until(() => stage.Notch.Mode == Mode.Rest, 1500), "it closes");
+                }
+            });
+
+            Test("the scroll bar can be dragged with either mouse button, also outside the window", () =>
+            {
+                foreach (bool left in new[] { true, false })
+                    using (var stage = new Stage())
+                    {
+                        stage.Got(AskMsg("1", "a", LongCommand(200))); Until(() => false, 300);
+                        var at = Middle(stage.Notch, new Hit { Area = stage.Notch.Picture.Thumb }); string which = left ? "left" : "right";
+                        stage.Mouse(WM_MOUSEMOVE, at); stage.Mouse(left ? WM_LBUTTONDOWN : WM_RBUTTONDOWN, at, true);
+                        stage.Mouse(WM_MOUSEMOVE, at + new Size(0, 80), true); True(!stage.Notch.Picture.Hits.Any(h => h.Key == "allow:1"), which + ": Allow on the way");
+                        stage.Mouse(WM_MOUSEMOVE, at + new Size(-500, 700), true); stage.Mouse(left ? WM_LBUTTONUP : WM_RBUTTONUP, at + new Size(-500, 700));
+                        True(stage.Notch.Picture.Hits.Any(h => h.Key == "allow:1"), which + ": no Allow at the end"); Equal("", string.Join(", ", stage.Did), which);
+                    }
+            });
+
+            Test("a right click on Allow or Reject does nothing", () =>
+            {
+                using (var stage = new Stage())
+                {
+                    stage.Got(AskMsg("1", "a", "ls")); Until(() => false, 800);
+                    foreach (string key in new[] { "allow:1", "reject:1" })
+                    {
+                        var at = Middle(stage.Notch, stage.Notch.Picture.Hits.Single(h => h.Key == key));
+                        stage.Mouse(WM_MOUSEMOVE, at); stage.Mouse(WM_RBUTTONDOWN, at, true); stage.Mouse(WM_RBUTTONUP, at); Equal("", string.Join(", ", stage.Did), key);
+                    }
+                    stage.Click("allow:1"); Equal("allow 1", string.Join(", ", stage.Did), "the left button");
                 }
             });
 
