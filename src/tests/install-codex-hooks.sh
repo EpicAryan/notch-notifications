@@ -1,9 +1,9 @@
 #!/bin/bash
 # Tests for "scripts/install-hooks.sh codex" and "scripts/uninstall-hooks.sh codex", each in a pretended ~/.codex. Of the
-# real one, only the two files that the installer would write are looked at.
+# real one, only what this installer and its script would write is looked at.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-real() { cat "$HOME/.codex/hooks.json" "$HOME/.codex/session-notifier.sh" 2>/dev/null | sha256sum; }
+real() { (cd "$HOME/.codex" && cat hooks.json session-notifier.sh; ls session-notifier) 2>/dev/null | sha256sum; }
 untouched=$(real)
 WORK=$(mktemp -d); trap 'rm -r "$WORK"' EXIT
 export NOTCH_CLAUDE_DIR=$WORK/claude; mkdir "$NOTCH_CLAUDE_DIR"  # none of this may touch the part for Claude
