@@ -15,9 +15,10 @@ namespace SessionNotifier
         const int DragAfter = 6, StripWidth = 6, PageLines = 11, LineHeight = 19;
 
         public readonly Sessions Sessions = new Sessions();
+        public readonly Limits Limits = new Limits();
         public Action<string, bool> Answered = delegate { };  // a request, and true for Allow
         public Action<string> OpenSession = delegate { };
-        public Action<string> Saved = delegate { };           // the remembered places, as text
+        public Action<string> Saved = delegate { };           // the remembered places and whether the limits are on, as text
 
         public bool Visible { get; private set; }
         public bool Hidden { get; private set; }     // by the user, from the tray
@@ -67,6 +68,7 @@ namespace SessionNotifier
         {
             int known = Sessions.Count;
             var ask = Sessions.Event(message, now);
+            Limits.Take(message);
             if (ask != null || Sessions.Count > known) Hidden = false;  // a new request or a new session must be seen
             Update(now);
             return ask;
@@ -89,6 +91,13 @@ namespace SessionNotifier
         public void ToggleHidden(DateTime now)
         {
             Hidden = !Hidden;
+            Update(now);
+        }
+
+        public void ToggleLimits(DateTime now)
+        {
+            Limits.On = !Limits.On;
+            Save();
             Update(now);
         }
 
@@ -154,11 +163,13 @@ namespace SessionNotifier
                 dragged = null;
                 stayClosed = true;
                 positions.Set(monitors, spot);
-                Saved(positions.ToText());
+                Save();
             }
             else if (hit != null && over && KeyAt(pointer) == hit.Key) Click(hit, now);
             Update(now);
         }
+
+        void Save() { Saved(Limits.Save(positions.ToText())); }
 
         /// The press was taken away, for example by another window that opened.
         public void PointerCancel(DateTime now)
@@ -238,7 +249,7 @@ namespace SessionNotifier
             if (before != Mode.Rest && Mode == Mode.Rest) stayClosed = true;  // do not open again under a resting pointer
             if (Track(now)) Lay(now);  // the notch grew, shrank or moved, so the pointer is now on it or no longer
 
-            Due = new[] { openAt, closeAt, Sessions.Due(over) }.Min();
+            Due = new[] { openAt, closeAt, Sessions.Due(over) }.Concat(Limits.Shown(now).Select(l => l.Until)).Min();
             if (Visible && Mode == Mode.List)
                 foreach (string id in order)
                 {
@@ -287,7 +298,8 @@ namespace SessionNotifier
             var view = new View
             {
                 Mode = Mode, Edge = Edge, Pinned = pinned, Now = now, Sessions = Sessions, Rows = rows, Ask = ask, Finished = Sessions.JustFinished,
-                Hover = hover, TextScroll = (int)textScroll, ListScroll = (int)listScroll, MaxHeight = monitor.Usable.Height - (int)(80 * monitor.Scale)
+                Hover = hover, TextScroll = (int)textScroll, ListScroll = (int)listScroll, MaxHeight = monitor.Usable.Height - (int)(80 * monitor.Scale),
+                Limits = Limits.Shown(now)
             };
             Picture = Painter.Lay(view);
             Body = Place.Fit(at, Picture.Size, monitors);

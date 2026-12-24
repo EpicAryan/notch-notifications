@@ -13,7 +13,7 @@ const never = async function* (clock: any) { await clock.sleep(1e12); yield '' }
 const after = (ms: number, ...parts: string[]) => async function* (clock: any) { await clock.sleep(ms); yield* parts }
 
 /** Everything beneath the mod. `helper` plays the notch for a prompt: what it yields is what the real helper would print. */
-function world(on: any, { entry = 'claude-desktop', helper = never as (clock: any) => AsyncGenerator<string>, slow = 0, broken = false, record = '', records = [] as string[], env = {} as Record<string, string>, goesOnAs = 'session-2' } = {}) {
+function world(on: any, { entry = 'claude-desktop', helper = never as (clock: any) => AsyncGenerator<string>, slow = 0, broken = false, record = '', records = [] as string[], env = {} as Record<string, string>, goesOnAs = 'session-2', limits = [] as any } = {}) {
   const clock = mock.clock(on)
   const seen = { told: [] as any[], asked: [] as any[], left: [] as any[], stopped: 0, runs: [] as any[] }
   mock.env(on, { CLAUDE_CODE_ENTRYPOINT: entry, ...(entry === 'claude-desktop' ? { CLAUDE_CODE_HOST_SESSION_ID: 'local_ab-1' } : {}), ...env })
@@ -21,6 +21,10 @@ function world(on: any, { entry = 'claude-desktop', helper = never as (clock: an
   on('session.id', () => ({ value: id }))
   on('session.load', () => { id = goesOnAs; return { skip: 'the test kit lets only Claude answer with an id' } })
   on('session.root', () => ({ value: '/work/shop' }))
+  on('session.usage', () => {
+    if (limits === 'broken') throw new Error('cannot say')
+    return { value: { startedAt: 0, context: {}, rateLimits: limits } } as any
+  })
   on('session.info', () => ({ value: { transcriptPath: '/records/session-1.jsonl' } }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.state', (_: any, e: any) => ({ status: e.status }))
@@ -120,6 +124,29 @@ test('only the beginning of a long prompt or answer leaves the session', async (
   await clock.settle()
   expect(seen.told[1].prompt.length).toBe(200)
   expect(seen.told[2].last_assistant_message.length).toBe(1000)
+})
+
+test('the limits of the plan go along with what follows an answer, and with nothing else', async ($, on) => {
+  const limits = [{ kind: 'five_hour', percentUsed: 47, resetsAt: '2026-12-24T22:50:00.000Z' }, { kind: 'seven_day', percentUsed: 78, resetsAt: '2026-12-27T12:00:00.000Z' }]
+  const { clock, seen } = world(on, { limits })
+  await $.session.start(DESKTOP)
+  await $.turn.start(turn())
+  prompt($)
+  await clock.settle()
+  await $.turn.complete(done('answer'))
+  await clock.settle()
+  expect(seen.asked[0].notch.limits).toEqual(limits)
+  expect(seen.told.map((m) => m.notch.limits ?? 'none')).toEqual(['none', 'none', limits])  // at the start of a turn the numbers can be hours old
+  expect(seen.told[2].notch.app_session).toBe('local_ab-1')
+})
+
+test('a session that cannot say its limits shows up as before', async ($, on) => {
+  const { clock, seen } = world(on, { limits: 'broken' })
+  await $.session.start(DESKTOP)
+  await $.turn.complete(done('answer'))
+  await clock.settle()
+  expect(events(seen.told)).toBe('SessionStart Stop')
+  expect(seen.told[1].notch.limits).toEqual([])
 })
 
 test('the turns of subagents change nothing', async ($, on) => {

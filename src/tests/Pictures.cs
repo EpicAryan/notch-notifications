@@ -88,6 +88,12 @@ namespace SessionNotifier
             Save(folder, "48-held", s, Mode.Alert, Edge.Top);
             Save(folder, "49-held-in-list", s, Mode.List, Edge.Top);
 
+            Action<View, int> limits = (v, used) => v.Limits = new List<Limit> { new Limit { Name = "Claude, 5 hours", Short = "5 h", Used = used }, new Limit { Name = "Claude, week", Short = "Week", Used = 34 } };
+            Save(folder, "60-limits", DesignSessions(), Mode.List, Edge.Top, v => limits(v, 62));
+            Save(folder, "61-limit-tight", DesignSessions(), Mode.List, Edge.Bottom, v => limits(v, 92));
+            Save(folder, "62-limit-tight-rest", DesignSessions(false), Mode.Rest, Edge.Top, v => limits(v, 92));
+            Save(folder, "63-limit-tight-side", DesignSessions(false), Mode.Rest, Edge.Right, v => limits(v, 92));
+
             s = new Sessions();
             s.Event(Msg("UserPromptSubmit", "1", "start", "/x/shop", "place", "desktop app", "prompt", "Fix the cart total when a coupon is used"), At(0));
             s.Event(Msg("UserPromptSubmit", "2", "start", "/y/shop", "place", "terminal", "prompt", "Add gift cards"), At(1));

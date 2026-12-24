@@ -8,6 +8,7 @@
 #   scripts/fake-event.sh held                    a command that another mod holds, with what it would change
 #   scripts/fake-event.sh question | plan [session]
 #   scripts/fake-event.sh work | finish | fail | interrupt | end [session]
+#   scripts/fake-event.sh limits [5h] [week]      a session that finishes, with these limits in percent
 #   scripts/fake-event.sh many                    twelve sessions
 #   scripts/fake-event.sh clear                   end every pretend session
 set -euo pipefail
@@ -66,6 +67,8 @@ case $what in
   fail) send StopFailure "$session" error rate_limit ;;
   interrupt) send Interrupt "$session" ;;
   end) send SessionEnd "$session" ;;
+  limits) limit() { echo '{"kind": "'$1'", "percentUsed": '$2', "resetsAt": "'$(date -u -d "$3" +%FT%TZ)'"}'; }
+    send Stop payments-api notch "{\"limits\": [$(limit five_hour "${2:-47}" '+2 hours'), $(limit seven_day "${3:-78}" '+3 days')]}" ;;
   many) for name in $MANY; do send UserPromptSubmit "$name" prompt "Work" & done; wait ;;
   clear) for name in $DESIGN $MANY "$session"; do send SessionEnd "$name" & done; wait ;;
   *) sed -n '2,/^set /{s/^# \{0,1\}//p}' "$0" ;;

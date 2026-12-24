@@ -44,7 +44,8 @@ namespace SessionNotifier
             var ui = new WindowsFormsSynchronizationContext();
             SynchronizationContext.SetSynchronizationContext(ui);  // brings pipe messages to this thread
             using (var hub = new Hub(Wire.PipeName, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "position.txt")))
-            using (var tray = new Tray(() => hub.Window.Do(hub.Notch.ToggleHidden), new Startup(Startup.Windows, Application.ExecutablePath), Application.ExitThread))
+            using (var tray = new Tray(() => hub.Window.Do(hub.Notch.ToggleHidden), new Startup(Startup.Windows, Application.ExecutablePath), Application.ExitThread)
+                              { LimitsOn = () => hub.Notch.Limits.On, ToggleLimits = () => hub.Window.Do(hub.Notch.ToggleLimits) })
             {
                 hub.Window.Changed = () => tray.Show(hub.Notch.Sessions.Waiting, hub.Notch.Sessions.Count, hub.Notch.Hidden);
                 hub.Window.Do(hub.Notch.Tick);

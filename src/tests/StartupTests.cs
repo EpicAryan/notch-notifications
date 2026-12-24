@@ -169,6 +169,17 @@ namespace SessionNotifier
                 }
             });
 
+            Test("the tray menu switches the limits on and off, and its tick says how it is", () =>
+            {
+                bool on = false;
+                using (var tray = new Tray(() => { }, new Startup(@"Software\SessionNotifier.Test.Nothing", "x"), () => { }) { LimitsOn = () => on, ToggleLimits = () => on = !on })
+                {
+                    var item = tray.Menu.MenuItems.Cast<MenuItem>().SingleOrDefault(i => i.Text == "Show limits"); True(item != null, "there is no such entry");
+                    Open(tray.Menu); Equal(false, item.Checked, "at first"); item.PerformClick(); Equal(true, on); Open(tray.Menu); Equal(true, item.Checked, "after a click");
+                    item.PerformClick(); Equal(false, on); Open(tray.Menu); Equal(false, item.Checked, "after another one");
+                }
+            });
+
             Test("the tick in the tray menu is read each time the menu opens, and a click turns it on or off", () =>
             {
                 using (var list = new PretendList())

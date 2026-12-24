@@ -6,18 +6,22 @@ using System.Windows.Forms;
 
 namespace SessionNotifier
 {
-    /// The icon beside the clock. It says whether something waits. Its menu shows or hides the notch, lets it start with Windows, and quits.
+    /// The icon beside the clock. It says whether something waits. Its menu shows or hides the notch and the limits, lets it start with Windows, and quits.
     sealed class Tray : IDisposable
     {
         readonly NotifyIcon icon = new NotifyIcon();
         readonly Icon calm = Draw(Color.FromArgb(0x6C, 0xB2, 0xFF)), waiting = Draw(Color.FromArgb(0xFF, 0x9F, 0x45));
-        readonly MenuItem toggle = new MenuItem(), start = new MenuItem("Start with Windows");
+        readonly MenuItem toggle = new MenuItem(), start = new MenuItem("Start with Windows"), limits = new MenuItem("Show limits");
 
         public ContextMenu Menu { get { return icon.ContextMenu; } }
 
         /// Tell the user that something went wrong. Not with a Windows notification, because those can be switched off,
         /// and not with the MessageBox of WinForms, because the notch would not react to clicks while it is open.
         public Action<string> Say = text => ShowMessage(IntPtr.Zero, text, "Session Notifier", WarningOnTop);
+
+        /// Are the limits of the plan shown, and what a click on their entry does.
+        public Func<bool> LimitsOn = () => false;
+        public Action ToggleLimits = delegate { };
 
         public Tray(Action toggleHidden, Startup startup, Action quit)
         {
@@ -26,8 +30,10 @@ namespace SessionNotifier
             {
                 if (!startup.Set(!start.Checked)) Say("Windows did not accept the change. A security program may have blocked it.");
             };
+            limits.Click += delegate { ToggleLimits(); };
             icon.MouseClick += (sender, e) => { if (e.Button == MouseButtons.Left && toggle.Enabled) toggleHidden(); };
-            icon.ContextMenu = new ContextMenu(new[] { toggle, start, new MenuItem("Quit", delegate { quit(); }) });
+            icon.ContextMenu = new ContextMenu(new[] { toggle, start, limits, new MenuItem("Quit", delegate { quit(); }) });
+            icon.ContextMenu.Popup += delegate { limits.Checked = LimitsOn(); };
             icon.ContextMenu.Popup += delegate { start.Checked = startup.On; };  // it can also be changed in Windows' settings
         }
 

@@ -16,7 +16,9 @@ namespace SessionNotifier
 
         public Hub(string pipe, string positionFile)
         {
-            Notch = new Notch(PainterFor, Positions.Parse(Quietly(() => File.ReadAllText(positionFile))), Screens.All(), DateTime.UtcNow);
+            string saved = Quietly(() => File.ReadAllText(positionFile));
+            Notch = new Notch(PainterFor, Positions.Parse(saved), Screens.All(), DateTime.UtcNow);
+            Notch.Limits.On = Limits.WasOn(saved);
             Notch.Answered = (id, allow) => Tell(id, caller => caller.Answer(allow));
             Notch.Sessions.Settled = ask => Tell(ask.Id, caller => caller.End());
             Notch.OpenSession = id => SessionWindow.Show(Notch.Sessions.ById(id));

@@ -8,6 +8,9 @@
 
 const HELPER = "@NOTCH_HELPER@"; // filled in by the installer
 
+// What comes right after an answer. Only then are the numbers of the plan's limits fresh: at the start of a turn they can be hours old.
+const AFTER_ANSWER = new Set(["Stop", "StopFailure", "PermissionRequest"]);
+
 let place = null; // where this session runs; null means that no person is there, so it is not shown
 let where = {}; // how a click on the notch finds this session: its id in the desktop app, or its pane in herdr and its WSL distribution
 let title = ""; // as Claude last passed it on
@@ -114,7 +117,8 @@ function about(e) {
 /** The helper's command line and what it reads: the same JSON that Claude gives a settings hook, and where the session is. */
 async function request($, message) {
   const root = await $.session.root();
-  const session = { session_id: await $.session.id(), cwd: root, session_title: await titleOf($), notch: where };
+  const notch = AFTER_ANSWER.has(message.hook_event_name) ? { ...where, limits: await limitsOf($) } : where;
+  const session = { session_id: await $.session.id(), cwd: root, session_title: await titleOf($), notch };
   return {
     argv: [HELPER, "--client", "Claude", "--place", place, "--start", root],
     input: JSON.stringify({ ...session, ...message }),
@@ -135,6 +139,15 @@ async function titleOf($) {
     return found.customTitle || found.aiTitle || title;
   } catch {
     return title;
+  }
+}
+
+/** How much of the plan's limits is used, and when they start again. Empty if the plan has none or the server does not say. */
+async function limitsOf($) {
+  try {
+    return (await $.session.usage()).rateLimits;
+  } catch {
+    return [];
   }
 }
 

@@ -103,6 +103,20 @@ namespace SessionNotifier
                 Equal("unclear", FromHook("{\"session_id\":\"a\",\"hook_event_name\":\"PermissionRequest\"}")["kind"]);
             });
 
+            Test("the limits of the plan are passed on in a fixed order, and anything unclear about them is left out", () =>
+            {
+                Func<string, string> limits = list => { string said; FromHook("{\"session_id\":\"a\",\"hook_event_name\":\"Stop\",\"notch\":{\"limits\":" + list + "}}").TryGetValue("limits", out said); return said; };
+                Func<string, string, string, string> one = (kind, used, until) => "{\"kind\":\"" + kind + "\",\"percentUsed\":" + used + ",\"resetsAt\":" + until + "}";
+                string at = "\"2026-12-24T22:50:00.000Z\"", ticks = new DateTime(2026, 12, 24, 22, 50, 0, DateTimeKind.Utc).Ticks.ToString();
+                Equal("five_hour 47 " + ticks + ";seven_day 78 " + ticks, limits("[" + one("seven_day", "78", at) + "," + one("five_hour", "47.4", at) + "]"));
+                Equal("five_hour 47 " + ticks, limits("[" + one("five_hour", "47", "\"2026-12-25T04:20:00+05:30\"") + "]"), "another time zone");
+                Equal("five_hour 100 " + ticks, limits("[" + one("five_hour", "130", at) + "]"), "past the limit");
+                foreach (string odd in new[] { "[]", "null", "5", "{}", "[5,null,\"x\",{}]", "[" + one("spend_limit", "5", at) + "]", "[" + one("five_hour", "\"47\"", at) + "]",
+                                               "[" + one("five_hour", "-1", at) + "]", "[" + one("five_hour", "47", "\"soon\"") + "]", "[" + one("five_hour", "47", "null") + "]" })
+                    Equal("", limits(odd), odd);
+                Equal("", FromHook("{\"session_id\":\"a\",\"hook_event_name\":\"Stop\"}")["limits"], "without a word about limits");
+            });
+
             Test("a mod that holds a command can say what it would change, and that it reports nothing else", () =>
             {
                 Func<string, Dictionary<string, string>> held = notch => FromHook(AskJson("Bash", "{\"command\":\"rm -r old\"}").Replace("{\"session_id\"", "{\"notch\":" + notch + ",\"session_id\""));

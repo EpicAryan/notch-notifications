@@ -69,6 +69,12 @@ namespace SessionNotifier
             public string All { get { return string.Join(", ", Did); } }
         }
 
+        /// The end of a turn, with the limits as the helper passes them on. They start again after this many seconds.
+        static Dictionary<string, string> LimitsMsg(string session, int five, int week, double fiveUntil = 3600, double weekUntil = 86400)
+        {
+            return Msg("Stop", session, "limits", "five_hour " + five + " " + At(fiveUntil).Ticks + ";seven_day " + week + " " + At(weekUntil).Ticks);
+        }
+
         static void NotchTests()
         {
             Test("without sessions nothing is shown, and the first session makes the notch appear", () =>
@@ -437,6 +443,58 @@ namespace SessionNotifier
                 Equal(2, d.Notch.Sessions.Count, "sessions, with the one that was paused");
                 d.Got(Msg("SessionEnd", "a")); Equal(1, d.Notch.Sessions.Count); Equal(false, d.Notch.Visible, "after one has left");
                 d.Got(Msg("SessionStart", "a")); Equal(true, d.Notch.Visible, "one that had left counts as new");
+            });
+
+            Test("the limits stand in the open list only after they were switched on, and that is remembered", () =>
+            {
+                string kept = ""; var d = new Desk().Got(LimitsMsg("a", 47, 78)).Wait(10).Click("head:"); d.Notch.Saved = text => kept = text;
+                Equal(Mode.List, d.Notch.Mode); Equal(false, d.Says("47%"), "at first");
+                d.Notch.ToggleLimits(At(d.Now)); foreach (string words in new[] { "Claude, 5 hours", "47%", "Claude, week", "78%" }) True(d.Says(words), words + " is missing");
+                Equal(true, Limits.WasOn(kept), "remembered"); Equal(Positions.Parse(kept).ToText(), Positions.Parse(kept.Replace("limits=on", "")).ToText(), "the place");
+                d.Notch.ToggleLimits(At(d.Now)); Equal(false, d.Says("47%"), "switched off"); Equal(false, Limits.WasOn(kept), "remembered as off"); Equal(false, Limits.WasOn(""), "never saved");
+            });
+
+            Test("a drag does not forget that the limits are on", () =>
+            {
+                string kept = ""; var d = new Desk().Got(Msg("SessionStart", "a")); d.Notch.ToggleLimits(At(0)); d.Notch.Saved = text => kept = text;
+                d.Over().Press().Move(300, 500).Release(); True(kept.Contains("|300|"), "the new place: " + kept); Equal(true, Limits.WasOn(kept));
+            });
+
+            Test("the last answer counts, a session without limits changes nothing, and a limit that starts again leaves by itself", () =>
+            {
+                var d = new Desk().Got(LimitsMsg("a", 47, 78)).Wait(10).Click("head:"); d.Notch.ToggleLimits(At(d.Now));
+                d.Got(LimitsMsg("b", 52, 79)); True(d.Says("52%") && d.Says("79%") && !d.Says("47%"), "the newer numbers");
+                d.Got(Msg("Stop", "c")).Got(Msg("Stop", "c", "limits", "")); True(d.Says("52%") && d.Says("79%"), "after a session without limits");
+                d.Wait(3599 - d.Now); True(d.Says("52%"), "just before it starts again"); d.Wait(2); True(!d.Says("52%") && !d.Says("Claude, 5 hours") && d.Says("79%"), "only the week is left");
+                d.Got(LimitsMsg("a", 60, 80, 1800)); True(!d.Says("60%") && d.Says("80%"), "one that was already over when it arrived");
+            });
+
+            Test("damaged limits are not shown and break nothing", () =>
+            {
+                foreach (string odd in new[] { "nonsense", ";;", "five_hour 47", "five_hour x 1", "five_hour 4711 " + At(99).Ticks, "five_hour 47 99999999999999999999999", "month 47 " + At(99).Ticks, "five_hour 47 -5" })
+                {
+                    var d = new Desk(); d.Notch.ToggleLimits(At(0)); d.Got(Msg("Stop", "a", "limits", odd)).Wait(10).Click("head:");
+                    Equal(Mode.List, d.Notch.Mode, odd); True(!d.Notch.Picture.Words.Any(w => w.EndsWith("%")), odd);
+                }
+            });
+
+            Test("the small notch names a limit only from 90% on, the fullest one, and only if they are switched on", () =>
+            {
+                Func<int, int, string, bool, string> small = (five, week, place, on) =>
+                {
+                    var d = new Desk(place); if (on) d.Notch.ToggleLimits(At(0));
+                    d.Got(LimitsMsg("a", five, week)).Wait(10); Equal(Mode.Rest, d.Notch.Mode);
+                    return string.Join("|", d.Notch.Picture.Words);
+                };
+                const string side = "0,0,1920,1080;1920,0,1920,1080=0|0|Left|19|540";
+                Equal("", small(89, 40, "", true)); Equal("5 h 90%", small(90, 40, "", true)); Equal("Week 97%", small(93, 97, "", true)); Equal("5 h 100%", small(100, 97, "", true));
+                Equal("90%", small(90, 40, side, true), "on a side there is only room for the number"); Equal("", small(95, 95, "", false), "switched off");
+            });
+
+            Test("a full limit leaves the small notch by itself, the moment it starts again", () =>
+            {
+                var d = new Desk(); d.Notch.ToggleLimits(At(0)); d.Got(LimitsMsg("a", 95, 40, 1000)).Wait(999); True(d.Says("5 h 95%"), "just before");
+                d.Wait(2); Equal(false, d.Says("5 h 95%"), "after it"); Equal(Mode.Rest, d.Notch.Mode);
             });
 
             Test("rows keep their place while the pointer is over the list", () =>

@@ -112,6 +112,25 @@ namespace SessionNotifier
                 finally { SynchronizationContext.SetSynchronizationContext(context); }
             });
 
+            Test("the limits travel from a session to the notch, and after a restart it still knows that they are on", () =>
+            {
+                string pipe = "SessionNotifier.Test." + Guid.NewGuid().ToString("N"), file = Path.Combine(Path.GetTempPath(), pipe);
+                string until = DateTime.UtcNow.AddHours(2).ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+                string stop = Event("Stop", "s1").Replace("{\"session_id\"", "{\"notch\":{\"limits\":[{\"kind\":\"five_hour\",\"percentUsed\":47,\"resetsAt\":\"" + until + "\"}]},\"session_id\"");
+                Func<Hub, string> shown = hub => string.Join(" ", hub.Notch.Limits.Shown(DateTime.UtcNow).Select(l => l.Name + " " + l.Used));
+                try
+                {
+                    using (var hub = Offstage(pipe))
+                    {
+                        Equal("", Said(Helper(pipe, stop))); True(Until(() => hub.Notch.Sessions.Count == 1), "the session arrives");
+                        Equal("", shown(hub), "switched off"); hub.Window.Do(hub.Notch.ToggleLimits); Equal("Claude, 5 hours 47", shown(hub), "switched on");
+                    }
+                    using (var hub = Offstage(pipe)) { Equal(true, hub.Notch.Limits.On, "after a restart"); hub.Window.Do(hub.Notch.ToggleLimits); }
+                    using (var hub = Offstage(pipe)) Equal(false, hub.Notch.Limits.On, "switched off again, after a restart");
+                }
+                finally { File.Delete(file); }
+            });
+
             Test("with two requests waiting, each answer reaches only its own helper", () =>
             {
                 using (var notch = new FakeNotch())

@@ -167,6 +167,30 @@ namespace SessionNotifier
                 True(!words("Bash", "ls", true, Mode.Alert).Contains("The first"), "all of it is showing");
             });
 
+            Test("the bars of the limits come below the rows, as long as the number says, and orange from 90% on", () =>
+            {
+                Color grey = Color.FromArgb(0xC9, 0xCE, 0xD2), orange = Color.FromArgb(0xFF, 0x9F, 0x45);
+                foreach (Edge edge in new[] { Edge.Top, Edge.Bottom })
+                    foreach (int used in new[] { 0, 47, 89, 90, 100 })
+                    {
+                        View plain = Look(DesignSessions(), Mode.List, edge), more = Look(DesignSessions(), Mode.List, edge);
+                        more.Limits.Add(new Limit { Name = "Claude, 5 hours", Short = "5 h", Used = used }); more.Limits.Add(new Limit { Name = "Claude, week", Short = "Week", Used = 20 });
+                        Picture without = painter.Lay(plain), with = painter.Lay(more); string which = used + "% at the " + edge;
+                        Equal(without.Size.Height + 66, with.Size.Height, which + ": height"); Equal(Actions(without), Actions(with), which + ": buttons");
+                        int longest = 0; var seen = new HashSet<Color>();
+                        using (var image = painter.Render(with, edge))
+                            for (int y = 0; y < image.Height; y++)
+                                for (int x = 0, run = 0; x < image.Width; x++)
+                                {
+                                    var c = image.GetPixel(x, y); run = c == (used >= 90 ? orange : grey) ? run + 1 : 0;
+                                    if (run > longest) longest = run;
+                                    if (x > painter.Margin + 130 && (c == grey || c == orange)) seen.Add(c);
+                                }
+                        int bar = used >= 90 ? 156 * used / 100 : 156 * Math.Max(used, 20) / 100;  // the other bar is at 20%, and grey
+                        True(Math.Abs(longest - bar) <= 4, which + ": the bar is " + longest + " and not " + bar + " long"); Equal(used >= 90, seen.Contains(orange), which + ": orange");
+                    }
+            });
+
             Test("what a command would change is shown under it, and takes nothing away from the command", () =>
             {
                 const string effect = "Guard: would delete 214 files (about 3.1 MB)";

@@ -25,6 +25,7 @@ namespace SessionNotifier
         public string Hover = "";           // key of the area under the pointer
         public int TextScroll, ListScroll;  // in pixels
         public int MaxHeight = int.MaxValue;
+        public List<Limit> Limits = new List<Limit>();  // of the plan, if they are to be shown
     }
 
     /// A part of the picture that reacts to the pointer, measured from the picture's corner.
@@ -52,7 +53,7 @@ namespace SessionNotifier
         const int Wide = 344, Inner = 312, AlertLines = 12, RowLines = 4, MostMarks = 6, BarRoom = 10;
 
         static readonly Color Surface = Hex(0x101214), Box = Hex(0x24282C), BoxHover = Hex(0x30353A), RowHover = Hex(0x1E2226),
-            Ink = Hex(0xF3F4F5), Faint = Hex(0xA9AFB5), Orange = Hex(0xFF9F45), OrangeInk = Hex(0xFFB066), Blue = Hex(0x6CB2FF), Grey = Hex(0x6D747A);
+            Ink = Hex(0xF3F4F5), Faint = Hex(0xA9AFB5), Orange = Hex(0xFF9F45), OrangeInk = Hex(0xFFB066), Blue = Hex(0x6CB2FF), Grey = Hex(0x6D747A), Filled = Hex(0xC9CED2);
 
         readonly float scale;
         readonly Font text, strong, small, code;
@@ -116,12 +117,15 @@ namespace SessionNotifier
             int waiting = v.Rows.Count(s => s.State == State.NeedsYou);
             var others = v.Rows.Where(s => s != first).Select(s => s.State).ToList();
             string rest = others.Count > MostMarks ? "+" + (others.Count - MostMarks) : "";
+            var tight = v.Limits.Where(l => l.Tight).OrderByDescending(l => l.Used).FirstOrDefault();
+            string limit = tight == null ? "" : (side ? "" : tight.Short + " ") + tight.Used + "%";
 
             if (side && first == null)
             {
                 int y = S(14);
                 foreach (var state in others.Take(MostMarks)) { Mark(p, state, S(9), y); y += S(24); }
                 if (rest != "") { Write(p, rest, small, Faint, (S(32) - Width(rest, small)) / 2, y, S(14)); y += S(24); }
+                if (limit != "") { Write(p, limit, small, OrangeInk, (S(32) - Width(limit, small)) / 2, y, S(14)); y += S(24); }
                 p.Size = new Size(S(32), y - S(10) + S(14));
             }
             else
@@ -140,6 +144,7 @@ namespace SessionNotifier
                 {
                     foreach (var state in others.Take(MostMarks)) { Mark(p, state, x, (height - S(14)) / 2); x += S(24); }
                     if (rest != "") { Write(p, rest, small, Faint, x, 0, height); x += Width(rest, small) + S(10); }
+                    if (limit != "") { Write(p, limit, small, OrangeInk, x, 0, height); x += Width(limit, small) + S(10); }
                     x += S(6);
                 }
                 p.Size = new Size((int)Math.Round(x), height);
@@ -287,7 +292,7 @@ namespace SessionNotifier
 
         // ---- the open list ----
 
-        /// All rows. "from" and "to" are the heights between which the list is visible.
+        /// All rows, and the limits below them. "from" and "to" are the heights between which the list is visible.
         Picture Rows(View v, int from, int to)
         {
             var p = new Picture();
@@ -312,8 +317,27 @@ namespace SessionNotifier
                 if (s.Answered != null) y = RowAsk(p, v, s.Answered, y, from, to);
                 foreach (var a in s.Asks.OrderBy(a => a.Since)) y = RowAsk(p, v, a, y, from, to);
             }
+            if (v.Limits.Count > 0) y = Bars(p, v.Limits, y + S(6));
             p.Size = new Size(S(Wide), y + S(6));
             return p;
+        }
+
+        /// How much of each limit of the plan is used, below a thin line.
+        int Bars(Picture p, List<Limit> limits, int line)
+        {
+            int y = line + S(13);
+            p.Strokes.Add(g => g.FillRectangle(Brush(Box), S(16), line, S(Inner), S(1)));
+            foreach (var l in limits)
+            {
+                string used = l.Used + "%";
+                var track = new RectangleF(S(130), y + S(6), S(156), S(4));
+                Write(p, l.Name, small, Faint, S(16), y, S(15));
+                Fill(p, track, 2, Box);
+                if (l.Used > 0) Fill(p, new RectangleF(track.X, track.Y, Math.Max(track.Height, track.Width * l.Used / 100), track.Height), 2, l.Tight ? Orange : Filled);
+                Write(p, used, small, l.Tight ? OrangeInk : Ink, S(328) - Width(used, small), y, S(15));
+                y += S(24);
+            }
+            return y - S(1);
         }
 
         int RowAsk(Picture p, View v, Ask a, int y, int from, int to)

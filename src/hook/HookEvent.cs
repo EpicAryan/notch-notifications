@@ -35,7 +35,8 @@ namespace SessionNotifier
                 { "event", name }, { "session", session }, { "client", client }, { "place", place },
                 { "start", start != "" ? start : Text(hook, "cwd") }, { "title", Short(Text(hook, "session_title")) }, { "time", now.Ticks.ToString() },
                 { "app", Text(notch, "app_session") }, { "pane", pane != "" ? pane : Text(notch, "pane") },  // where to find the session
-                { "distro", distro != "" ? distro : Text(notch, "distro") }, { "agent", Text(hook, "agent_id") }
+                { "distro", distro != "" ? distro : Text(notch, "distro") }, { "agent", Text(hook, "agent_id") },
+                { "limits", Limits(notch) }
             };
             if (name == "UserPromptSubmit") m["prompt"] = Short(Text(hook, "prompt"));
             if (name == "SessionEnd") m["reason"] = Text(hook, "reason");
@@ -45,6 +46,23 @@ namespace SessionNotifier
             if (name == "PostToolUse" || name == "PostToolUseFailure") m["match"] = Match(hook);
             if (name == "PermissionRequest") AddRequest(m, hook, notch);
             return m;
+        }
+
+        /// How much of the plan's limits is used, and when each starts again: "five_hour 47 TICKS;seven_day 78 TICKS". Anything unclear is left out.
+        static string Limits(Dictionary<string, object> notch)
+        {
+            object value, used;
+            DateTime until;
+            var all = (notch.TryGetValue("limits", out value) ? value as List<object> : null) ?? new List<object>();
+            var parts = new List<string>();
+            foreach (string kind in new[] { "five_hour", "seven_day" })
+            {
+                var one = all.OfType<Dictionary<string, object>>().FirstOrDefault(l => Text(l, "kind") == kind);
+                if (one == null || !one.TryGetValue("percentUsed", out used) || !(used is double) || (double)used < 0) continue;
+                if (!DateTime.TryParse(Text(one, "resetsAt"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out until)) continue;
+                parts.Add(kind + " " + (int)Math.Round(Math.Min(100, (double)used)) + " " + until.Ticks);
+            }
+            return string.Join(";", parts);
         }
 
         /// When a hook began, in nanoseconds since 1970, as "date +%s%N" gives it. Codex can start two hooks so close together
