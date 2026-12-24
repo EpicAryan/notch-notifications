@@ -7,7 +7,7 @@
       { "hooks": [{ "type": "command", "command": "[ ! -f '@SCRIPT@' ] || exec sh '@SCRIPT@' ask", "timeout": 75, "statusMessage": "Answer on the notch, or here after a minute" }] }
     ],
     "PostToolUse": [
-      { "hooks": [{ "type": "command", "command": "[ ! -f '@SCRIPT@' ] || exec sh '@SCRIPT@' tell", "async": true, "timeout": 30 }] }
+      { "hooks": [{ "type": "command", "command": "[ ! -f '@SCRIPT@' ] || exec sh '@SCRIPT@' ran", "async": true, "timeout": 30 }] }
     ],
     "Stop": [
       { "hooks": [{ "type": "command", "command": "[ ! -f '@SCRIPT@' ] || exec sh '@SCRIPT@' tell", "async": true, "timeout": 30 }] }

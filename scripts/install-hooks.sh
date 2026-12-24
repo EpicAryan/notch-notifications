@@ -72,6 +72,7 @@ EOF
 CODEX=${NOTCH_CODEX_DIR:-${CODEX_HOME:-$HOME/.codex}}  # another folder only for the tests of this script
 HOOKS=$CODEX/hooks.json
 SCRIPT=$CODEX/session-notifier.sh
+NOTES=$CODEX/session-notifier  # the script leaves an empty file there when a request goes back to Codex
 
 # codex_hooks add|remove show|write   Shows or makes the change to hooks.json. Shows nothing if there is nothing to change.
 codex_hooks() {
@@ -126,10 +127,12 @@ remove_from_codex() {
   if [ -z "$change" ] && [ ! -e "$SCRIPT" ]; then echo "The hooks for Codex are not installed."; exit 0; fi
   echo "This takes the Session Notifier out of Codex."
   echo "- It removes $SCRIPT"
+  [ ! -d "$NOTES" ] || echo "- It removes $NOTES, with the empty files in it"
   if [ -n "$change" ]; then echo "- It takes its own hooks out of $HOOKS:"; echo "$change"; fi
   agreed "Do this?" || stop "All right."
   if [ -n "$change" ]; then codex_hooks remove write; fi
   [ ! -e "$SCRIPT" ] || rm "$SCRIPT"
+  [ ! -d "$NOTES" ] || find "$NOTES" -empty -delete  # a file that is not empty is not ours
   [ ! -e "$HOOKS.before-notch" ] || rm "$HOOKS.before-notch"
   echo "Done. In sessions that are still open these hooks do nothing any more."
 }
@@ -143,7 +146,8 @@ add_to_codex() {
   change=$(codex_hooks add show) || stop "Your hooks were left alone."
   if [ -z "$change" ] && current; then echo "The hooks for Codex are already installed and up to date."; exit 0; fi
   echo "This adds the Session Notifier to Codex, so that your sessions show on the notch."
-  current || echo "- It copies a script ($(wc -l < "$WORK/script") lines, from src/codex/session-notifier.sh) to $SCRIPT"
+  current || echo "- It copies a script ($(wc -l < "$WORK/script") lines, from src/codex/session-notifier.sh) to $SCRIPT
+  When a request goes back to Codex, this script leaves an empty file in $NOTES"
   if [ -n "$change" ]; then echo "- It adds these hooks to $HOOKS. If you have that file already, a backup stays next to it:"; echo "$change"; fi
   agreed "Do this?" || stop "All right."
   cp "$WORK/script" "$SCRIPT.new"; mv "$SCRIPT.new" "$SCRIPT"

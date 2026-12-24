@@ -12,12 +12,13 @@ failed=0
 
 fresh() {  # fresh NAME < hooks.json   With nothing on standard input there is no such file.
   export NOTCH_CODEX_DIR=$WORK/$1; H=$NOTCH_CODEX_DIR/hooks.json; S=$NOTCH_CODEX_DIR/session-notifier.sh; B=$WORK/$1.before
+  N=$NOTCH_CODEX_DIR/session-notifier  # where the script keeps its empty files
   mkdir "$NOTCH_CODEX_DIR"; cat > "$B"; chmod 600 "$B"; [ ! -s "$B" ] || cp -p "$B" "$H"
 }
 run() { out=$(printf '%s\n' "$2" | script -qec "scripts/$1-hooks.sh ${3-codex}" /dev/null | tr -d '\r'); }
 check() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; echo "$out" | tail -6; failed=1; fi; }
 same() { if [ -s "$B" ]; then cmp -s "$H" "$B" && [ "$(stat -c %a "$H")" = 600 ]; else [ ! -e "$H" ]; fi; }
-clean() { same && [ ! -e "$S" ] && [ ! -e "$H.before-notch" ]; }
+clean() { same && [ ! -e "$S" ] && [ ! -e "$N" ] && [ ! -e "$H.before-notch" ]; }
 # hooks EXPRESSION   Is it true? h(EVENT) are the hooks of an event in their order, and ours(HOOK) says if one is ours.
 hooks() { python3 -c '
 import json, sys
@@ -34,10 +35,13 @@ no_hooks_yet() {
   check "only a permission request may keep Codex waiting" 'hooks "all(x.get(\"async\") or x[\"timeout\"] <= 3 for e in events if e != \"PermissionRequest\" for x in h(e)) and h(\"PermissionRequest\")[0][\"timeout\"] == 75"'
   check "the script is there and knows the helper" 'grep -q "^HELPER=.*SessionNotifier/notifier-hook.exe" "$S" && ! grep -q "@" "$H" && sh -n "$S"'
   check "it says that Codex wants a review" '[[ $out == *"Trust all"* ]]'
+  check "it says where the script will keep its empty files" '[[ $out == *"$N"$'"'\n'"'* ]]'
   after=$(sha256sum < "$H")
   run install yes; check "a second time there is nothing to do" '[ "$(sha256sum < "$H")" = "$after" ] && [[ $out == *"already"* ]]'
   echo "# older" >> "$S"; run install yes; check "an older script is brought up to date, and the hooks that Codex trusts stay as they are" '! grep -q "# older" "$S" && [ "$(sha256sum < "$H")" = "$after" ] && [[ $out != *"Trust all"* ]]'
-  run uninstall no; check "uninstalling asks too" '[ "$(sha256sum < "$H")" = "$after" ] && [ -e "$S" ]'
+  mkdir "$N"; touch "$N/01a2-ff"  # a request went back to Codex
+  run uninstall no; check "uninstalling asks too" '[ "$(sha256sum < "$H")" = "$after" ] && [ -e "$S" ] && [ -e "$N/01a2-ff" ]'
+  check "and shows everything that goes" '[[ $out == *"removes $S"*"removes $N"* ]]'
   run uninstall yes; check "uninstalling leaves nothing behind" clean
   run uninstall yes; check "uninstalling twice does nothing" 'clean && [[ $out == *"not installed"* ]]'
 }
@@ -81,6 +85,8 @@ wrong_files() {
 other_reasons_to_stop() {
   fresh foreign < /dev/null; echo "echo mine" > "$S"; run install yes; check "another script of that name is left alone" '[ ! -e "$H" ] && [ "$(cat "$S")" = "echo mine" ]'
   run uninstall yes; check "also when uninstalling" '[ "$(cat "$S")" = "echo mine" ]'
+  fresh folder < /dev/null; run install yes; mkdir "$N"; touch "$N/01a2-ff"; echo mine > "$N/notes.txt"
+  run uninstall yes; check "a file of someone else stays, even in the folder of our own files" '[ ! -e "$S" ] && [ "$(ls "$N")" = notes.txt ]'
   export NOTCH_CODEX_DIR=$WORK/nowhere; run install yes; check "without Codex it says so and creates nothing" '[ ! -e "$WORK/nowhere" ] && [[ $out == *"Codex was not found"* ]]'
   fresh word < /dev/null; run install yes cdoex; check "a word it does not know does nothing" 'clean && [[ $out == *"cdoex"* ]]'
 }
