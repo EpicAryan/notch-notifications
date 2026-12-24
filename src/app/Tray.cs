@@ -1,22 +1,34 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace SessionNotifier
 {
-    /// The icon beside the clock. It says whether something waits, shows or hides the notch, and quits.
+    /// The icon beside the clock. It says whether something waits. Its menu shows or hides the notch, lets it start with Windows, and quits.
     sealed class Tray : IDisposable
     {
         readonly NotifyIcon icon = new NotifyIcon();
         readonly Icon calm = Draw(Color.FromArgb(0x6C, 0xB2, 0xFF)), waiting = Draw(Color.FromArgb(0xFF, 0x9F, 0x45));
-        readonly MenuItem toggle = new MenuItem();
+        readonly MenuItem toggle = new MenuItem(), start = new MenuItem("Start with Windows");
 
-        public Tray(Action toggleHidden, Action quit)
+        public ContextMenu Menu { get { return icon.ContextMenu; } }
+
+        /// Tell the user that something went wrong. Not with a Windows notification, because those can be switched off,
+        /// and not with the MessageBox of WinForms, because the notch would not react to clicks while it is open.
+        public Action<string> Say = text => ShowMessage(IntPtr.Zero, text, "Session Notifier", WarningOnTop);
+
+        public Tray(Action toggleHidden, Startup startup, Action quit)
         {
             toggle.Click += delegate { toggleHidden(); };
+            start.Click += delegate
+            {
+                if (!startup.Set(!start.Checked)) Say("Windows did not accept the change. A security program may have blocked it.");
+            };
             icon.MouseClick += (sender, e) => { if (e.Button == MouseButtons.Left && toggle.Enabled) toggleHidden(); };
-            icon.ContextMenu = new ContextMenu(new[] { toggle, new MenuItem("Quit", delegate { quit(); }) });
+            icon.ContextMenu = new ContextMenu(new[] { toggle, start, new MenuItem("Quit", delegate { quit(); }) });
+            icon.ContextMenu.Popup += delegate { start.Checked = startup.On; };  // it can also be changed in Windows' settings
         }
 
         public void Show(int waitingSessions, int sessions, bool hidden)
@@ -53,5 +65,8 @@ namespace SessionNotifier
             icon.Visible = false;
             icon.Dispose();
         }
+
+        const int WarningOnTop = 0x40030;
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "MessageBoxW")] static extern int ShowMessage(IntPtr owner, string text, string title, int kind);
     }
 }

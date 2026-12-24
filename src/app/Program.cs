@@ -1,8 +1,11 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
+
+[assembly: AssemblyTitle("Session Notifier")]  // the name in Windows' settings, under Apps, Startup
 
 namespace SessionNotifier
 {
@@ -41,7 +44,7 @@ namespace SessionNotifier
             var ui = new WindowsFormsSynchronizationContext();
             SynchronizationContext.SetSynchronizationContext(ui);  // brings pipe messages to this thread
             using (var hub = new Hub(Wire.PipeName, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "position.txt")))
-            using (var tray = new Tray(() => hub.Window.Do(hub.Notch.ToggleHidden), Application.ExitThread))
+            using (var tray = new Tray(() => hub.Window.Do(hub.Notch.ToggleHidden), new Startup(Startup.Windows, Application.ExecutablePath), Application.ExitThread))
             {
                 hub.Window.Changed = () => tray.Show(hub.Notch.Sessions.Waiting, hub.Notch.Sessions.Count, hub.Notch.Hidden);
                 hub.Window.Do(hub.Notch.Tick);

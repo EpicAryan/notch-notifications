@@ -26,6 +26,7 @@ namespace SessionNotifier
                 PainterTests();
                 MessageTests();
                 NotchTests();
+                StartupTests();
             }
             Console.WriteLine(failed == 0 ? "All " + passed + " tests passed." : failed + " of " + (passed + failed) + " tests FAILED.");
             return failed == 0 ? 0 : 1;
