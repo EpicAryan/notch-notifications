@@ -347,12 +347,32 @@ namespace SessionNotifier
                 var d = new Desk().Ask("1", "a", LongCommand(20)).Wait(2).Click("text:1"); True(d.Has("allow:1"), "20 lines are two pages");
             });
 
-            Test("hiding lasts until a request arrives", () =>
+            Test("a request brings a hidden notch back", () =>
             {
                 var d = new Desk().Got(Msg("UserPromptSubmit", "a")); d.Notch.ToggleHidden(At(0)); Equal(false, d.Notch.Visible);
                 d.Got(Msg("Stop", "a")); Equal(false, d.Notch.Visible);
                 d.Ask("1"); Equal(true, d.Notch.Visible);
                 d.Notch.ToggleHidden(At(1)); d.Notch.ToggleHidden(At(2)); Equal(true, d.Notch.Visible);
+            });
+
+            Test("a new session brings a hidden notch back, also when all others have ended", () =>
+            {
+                var d = new Desk().Got(Msg("SessionStart", "a")); d.Notch.ToggleHidden(At(0)); Equal(false, d.Notch.Visible);
+                d.Got(Msg("SessionStart", "b")); Equal(true, d.Notch.Visible, "a second session");
+                d.Notch.ToggleHidden(At(1)); d.Got(Msg("SessionEnd", "a")).Got(Msg("SessionEnd", "b")); Equal(false, d.Notch.Visible);
+                d.Got(Msg("SessionStart", "c")); Equal(true, d.Notch.Visible, "the only session");
+            });
+
+            Test("a session that is already known leaves a hidden notch hidden, even one that finished, was paused and starts again", () =>
+            {
+                var d = new Desk().Got(Msg("SessionStart", "a", "place", "desktop app")).Got(Msg("SessionStart", "b")); d.Notch.ToggleHidden(At(0));
+                foreach (string what in new[] { "UserPromptSubmit", "PostToolUse", "Interrupt", "UserPromptSubmit", "Stop", "SessionEnd", "SessionStart" })
+                {
+                    d.Got(Msg(what, "a")); Equal(false, d.Notch.Visible, what);
+                }
+                Equal(2, d.Notch.Sessions.Count, "sessions, with the one that was paused");
+                d.Got(Msg("SessionEnd", "a")); Equal(1, d.Notch.Sessions.Count); Equal(false, d.Notch.Visible, "after one has left");
+                d.Got(Msg("SessionStart", "a")); Equal(true, d.Notch.Visible, "one that had left counts as new");
             });
 
             Test("rows keep their place while the pointer is over the list", () =>

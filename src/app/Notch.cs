@@ -64,8 +64,9 @@ namespace SessionNotifier
         /// Returns the request, if the message was one and its helper should wait for an answer.
         public Ask Event(IDictionary<string, string> message, DateTime now)
         {
+            int known = Sessions.Count;
             var ask = Sessions.Event(message, now);
-            if (ask != null) Hidden = false;  // a new request must be seen
+            if (ask != null || Sessions.Count > known) Hidden = false;  // a new request or a new session must be seen
             Update(now);
             return ask;
         }
