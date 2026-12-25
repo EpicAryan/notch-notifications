@@ -64,7 +64,7 @@ scripts/fake-event.sh clear    # takes them away again
 - **Questions and plans** are only shown here. You answer them in the session itself.
 - **Rest the pointer on the notch** to see all sessions. A click on the top line keeps the list open.
 - **Drag the notch** to any edge of any screen. It remembers its place.
-- **See your limits.** Right-click the tray icon and choose **Show limits**. The open list then shows how much of your 5-hour and weekly limits is used, and from 90% on the small notch shows it too. The numbers come each time a session finishes an answer, so there are none right after you switch it on. A plan or a server that does not report them shows no bars.
+- **See your limits.** Right-click the tray icon and choose **Show limits**. The open list then shows how much of your 5-hour and weekly limits is used, and from 90% on the small notch shows it too. The numbers come from your sessions: when one finishes an answer, and each time a limit moves by one percent. So there are none right after you switch it on. A plan or a server that does not report them shows no bars.
 - **Click the tray icon** to hide the notch or to show it again. A new request or a new session brings it back by itself. A right click opens a menu with **Start with Windows**, **Show limits** and **Quit**.
 
 ## Codex

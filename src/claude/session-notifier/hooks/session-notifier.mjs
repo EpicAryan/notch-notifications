@@ -8,8 +8,8 @@
 
 const HELPER = "@NOTCH_HELPER@"; // filled in by the installer
 
-// What comes right after an answer. Only then are the numbers of the plan's limits fresh: at the start of a turn they can be hours old.
-const AFTER_ANSWER = new Set(["Stop", "StopFailure", "PermissionRequest"]);
+// What follows an answer. Only then are the numbers of the plan's limits fresh: at the start of a turn they can be hours old.
+const AFTER_ANSWER = new Set(["Stop", "StopFailure", "PermissionRequest", "Limits"]);
 
 let place = null; // where this session runs; null means that no person is there, so it is not shown
 let where = {}; // how a click on the notch finds this session: its id in the desktop app, or its pane in herdr and its WSL distribution
@@ -61,6 +61,14 @@ export function register(on) {
       letGo(() => true);
       tell($, e.reason === "answer" ? { hook_event_name: "Stop", last_assistant_message: e.answer.slice(0, 1000) }
         : { hook_event_name: e.reason === "aborted" ? "Interrupt" : "StopFailure" });
+    }
+    return next(e);
+  });
+
+  // A limit has moved by a whole percent. This can happen in the middle of a long answer.
+  on("session.measure", ($, e, next) => {
+    if (e.changed.includes("rateLimits")) {
+      tell($, { hook_event_name: "Limits" });
     }
     return next(e);
   });

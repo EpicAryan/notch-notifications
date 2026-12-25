@@ -28,6 +28,7 @@ function world(on: any, { entry = 'claude-desktop', helper = never as (clock: an
   on('session.info', () => ({ value: { transcriptPath: '/records/session-1.jsonl' } }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.state', (_: any, e: any) => ({ status: e.status }))
+  on('session.measure', (_: any, e: any) => ({ changed: e.changed }))
   on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
   on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
   on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
@@ -138,6 +139,21 @@ test('the limits of the plan go along with what follows an answer, and with noth
   expect(seen.asked[0].notch.limits).toEqual(limits)
   expect(seen.told.map((m) => m.notch.limits ?? 'none')).toEqual(['none', 'none', limits])  // at the start of a turn the numbers can be hours old
   expect(seen.told[2].notch.app_session).toBe('local_ab-1')
+})
+
+test('in the middle of an answer the notch hears that a limit has moved, and of nothing else that is measured', async ($, on) => {
+  const limits = [{ kind: 'five_hour', percentUsed: 91, resetsAt: '2026-12-24T22:50:00.000Z' }]
+  const { clock, seen } = world(on, { limits })
+  const measured = (...changed: string[]) => $.session.measure({ context: {}, rateLimits: limits, changed } as any)
+  await $.session.start(DESKTOP)
+  await $.turn.start(turn())
+  await measured('context', 'cost', 'promptCache')
+  await clock.settle()
+  expect(events(seen.told)).toBe('SessionStart UserPromptSubmit')
+  await measured('rateLimits', 'cost')
+  await clock.settle()
+  expect(events(seen.told)).toBe('SessionStart UserPromptSubmit Limits')
+  expect(seen.told[2].notch.limits).toEqual(limits)
 })
 
 test('a session that cannot say its limits shows up as before', async ($, on) => {

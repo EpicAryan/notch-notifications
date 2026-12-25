@@ -491,6 +491,15 @@ namespace SessionNotifier
                 Equal("90%", small(90, 40, side, true), "on a side there is only room for the number"); Equal("", small(95, 95, "", false), "switched off");
             });
 
+            Test("a message that only brings limits changes the numbers and nothing else", () =>
+            {
+                Func<string, int, Dictionary<string, string>> only = (session, used) => { var m = LimitsMsg(session, used, 40); m["event"] = "Limits"; return m; };
+                var d = new Desk(); d.Notch.ToggleLimits(At(0)); d.Got(only("a", 95)); Equal(0, d.Notch.Sessions.Count, "sessions"); Equal(false, d.Notch.Visible);
+                d.Got(Msg("UserPromptSubmit", "a")); True(d.Says("5 h 95%"), "with the first session");
+                d.Got(only("a", 97)).Got(only("unknown", 98)); True(d.Says("5 h 98%"), "the last one counts"); Equal(1, d.Notch.Sessions.Count, "still one session"); Equal(State.Working, d.Notch.Sessions.ById("a").State);
+                d.Notch.ToggleHidden(At(0)); d.Got(only("a", 99)); Equal(false, d.Notch.Visible, "a hidden notch stays hidden");
+            });
+
             Test("a full limit leaves the small notch by itself, the moment it starts again", () =>
             {
                 var d = new Desk(); d.Notch.ToggleLimits(At(0)); d.Got(LimitsMsg("a", 95, 40, 1000)).Wait(999); True(d.Says("5 h 95%"), "just before");

@@ -125,6 +125,11 @@ namespace SessionNotifier
                         Equal("", Said(Helper(pipe, stop))); True(Until(() => hub.Notch.Sessions.Count == 1), "the session arrives");
                         Equal("", shown(hub), "switched off"); hub.Window.Do(hub.Notch.ToggleLimits); Equal("Claude, 5 hours 47", shown(hub), "switched on");
                     }
+                    using (var hub = Offstage(pipe))
+                    {
+                        Equal("", Said(Helper(pipe, stop.Replace("\"Stop\"", "\"Limits\"").Replace(":47,", ":48,")))); True(Until(() => shown(hub) == "Claude, 5 hours 48"), "in the middle of an answer: " + shown(hub));
+                        Equal(0, hub.Notch.Sessions.Count, "it is no session");
+                    }
                     using (var hub = Offstage(pipe)) { Equal(true, hub.Notch.Limits.On, "after a restart"); hub.Window.Do(hub.Notch.ToggleLimits); }
                     using (var hub = Offstage(pipe)) Equal(false, hub.Notch.Limits.On, "switched off again, after a restart");
                 }
